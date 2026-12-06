@@ -12,6 +12,10 @@ name: macos-catalina
 
 on:
   workflow_dispatch:
+  # Also when this file changes on main: the check runs once without anyone pressing Run workflow,
+  # every time the Catalina build or its packaging is edited.
+  push:
+    paths: ['.github/workflows/macos-catalina.yml']
 
 permissions:
   contents: read
