@@ -29,7 +29,8 @@ release misses them if it is built the usual way on a newer Mac:
 - Build with `MACOSX_DEPLOYMENT_TARGET=10.15` (the CI's `macos-15-intel` job and
   `.github/workflows/macos-catalina.yml` set it). Without it, the Mach-O's minimum follows the
   builder's SDK and Catalina refuses to start it.
-- `Info.plist` says `LSMinimumSystemVersion` `10.15.7`.
+- `package.sh` sets the Intel app's `LSMinimumSystemVersion` to `10.15.7` (`Info.plist`
+  itself says 12.0, which the Apple Silicon app keeps).
 - `launcher/third_party/gpui-fast-apple` patches GPUI Fast's build script to compile its
   Metal library for 10.15 (upstream marked it macOS 12), so a Catalina Mac loads the
   precompiled shaders. The build needs Xcode's `xcrun metal`.

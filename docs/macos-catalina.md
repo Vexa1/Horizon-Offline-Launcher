@@ -31,7 +31,7 @@ regression fails the build rather than reaching a Catalina player.
 | wgpu 30 / Metal | macOS 10.13 | `third_party/wgpu-hal/src/metal/mod.rs` states 10.13, and its 10.15 paths are guarded with `available!(macos = 10.15)` |
 | GPUI Fast's bundled Metal library | was macOS 12 | `launcher/third_party/gpui-fast-apple` builds it for 10.15; the precompiled shaders load at startup |
 | The Mach-O minimum of the build | must be ≤ 10.15 | Set with `MACOSX_DEPLOYMENT_TARGET=10.15`; the SDK's default is newer |
-| `Info.plist` (Horizon.app) | must be ≤ 10.15.7 | `packaging/macos/Info.plist`; the x64 release zip and DMG hold the app, and `install.sh` installs it |
+| `Info.plist` (Horizon.app) | must be ≤ 10.15.7 | `package.sh` sets 10.15.7 on the x64 app (`Info.plist` itself says 12.0, which the Apple Silicon app keeps); the x64 zip and DMG hold it, and `install.sh` installs it |
 | Java 25, for Prepare | **macOS 11 from Mojang**; 10.15 from BellSoft | Checked from Mojang's `java-runtime-epsilon` manifest: its `bin/java` and `libjvm.dylib` have `minos 11.0` |
 
 The Intel release assets, `horizon-launcher-macos-x64.zip` (the archive launchers update
@@ -147,8 +147,9 @@ hardware, so neither is a useful Catalina test.
 
 ### 3. GitHub Actions (build and static checks, no Catalina machine needed)
 
-The [`macos-catalina`](../.github/workflows/macos-catalina.yml) workflow is manual
-(**Actions → macos-catalina → Run workflow**). On `macos-15-intel` it:
+The [`macos-catalina`](../.github/workflows/macos-catalina.yml) workflow runs when its own file
+changes on main, and can be run by hand (**Actions → macos-catalina → Run workflow**). On
+`macos-15-intel` it:
 
 1. builds the launcher with `MACOSX_DEPLOYMENT_TARGET=10.15`, checks the Mach-O minimum
    and frameworks, runs `--version`, the Catalina-related library tests (the Java version

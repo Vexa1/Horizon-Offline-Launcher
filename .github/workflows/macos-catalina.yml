@@ -7,7 +7,7 @@
 # docs/macos-catalina.md, is still needed for the window and Metal rendering: a macOS VM has no
 # 3D acceleration.
 #
-# Run it from Actions -> macos-catalina -> Run workflow.
+# Run it from Actions -> macos-catalina -> Run workflow, or push a change to this file on main.
 name: macos-catalina
 
 on:
@@ -15,6 +15,7 @@ on:
   # Also when this file changes on main: the check runs once without anyone pressing Run workflow,
   # every time the Catalina build or its packaging is edited.
   push:
+    branches: [main]
     paths: ['.github/workflows/macos-catalina.yml']
 
 permissions:

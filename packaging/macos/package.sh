@@ -38,12 +38,17 @@ cp "$binary" "$app/Contents/MacOS/horizon-launcher"
 chmod 755 "$app/Contents/MacOS/horizon-launcher"
 cp "$here/../icons/horizon.icns" "$app/Contents/Resources/horizon.icns"
 sed "s/@VERSION@/$version/g" "$here/Info.plist" > "$app/Contents/Info.plist"
+# Only the Intel app claims macOS 10.15.7; the Apple Silicon app keeps Info.plist's own minimum
+# (macOS 12), since Intel is the only architecture that runs Catalina.
+if [[ "$arch" == x64 ]]; then
+  plutil -replace LSMinimumSystemVersion -string 10.15.7 "$app/Contents/Info.plist"
+fi
 printf 'APPL????' > "$app/Contents/PkgInfo"
 plutil -lint "$app/Contents/Info.plist"
 
 # Intel Macs still on macOS 10.15.7 (Catalina) are supported: the binary's Mach-O minimum and the
-# frameworks it links must allow that system. The Apple Silicon build needs macOS 11, so this
-# check is Intel only. Build Intel with MACOSX_DEPLOYMENT_TARGET=10.15.
+# frameworks it links must allow that system, and its Info.plist says 10.15.7. Build Intel with
+# MACOSX_DEPLOYMENT_TARGET=10.15.
 if [[ "$arch" == x64 ]]; then
   python3 "$here/../../tools/macos_compat.py" check \
     "$app/Contents/MacOS/horizon-launcher" --max 10.15.7 --arch x86_64
