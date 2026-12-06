@@ -46,15 +46,23 @@ fi
 printf 'APPL????' > "$app/Contents/PkgInfo"
 plutil -lint "$app/Contents/Info.plist"
 
+minimum=$(plutil -extract LSMinimumSystemVersion raw -o - "$app/Contents/Info.plist")
 # Intel Macs still on macOS 10.15.7 (Catalina) are supported: the binary's Mach-O minimum and the
 # frameworks it links must allow that system, and its Info.plist says 10.15.7. Build Intel with
 # MACOSX_DEPLOYMENT_TARGET=10.15.
 if [[ "$arch" == x64 ]]; then
   python3 "$here/../../tools/macos_compat.py" check \
     "$app/Contents/MacOS/horizon-launcher" --max 10.15.7 --arch x86_64
-  minimum=$(plutil -extract LSMinimumSystemVersion raw -o - "$app/Contents/Info.plist")
   [[ "$minimum" == "10.15.7" ]] || {
     echo "Info.plist says macOS $minimum; the Intel build must say 10.15.7" >&2
+    exit 1
+  }
+else
+  # Apple Silicon starts at macOS 11: the arm64 app keeps Info.plist's own minimum, which must
+  # not claim an older system than any Apple Silicon Mac has.
+  major=${minimum%%.*}
+  [[ "$major" =~ ^[0-9]+$ && "$major" -ge 11 ]] || {
+    echo "the Apple Silicon app says macOS $minimum; it must be 11 or later" >&2
     exit 1
   }
 fi
