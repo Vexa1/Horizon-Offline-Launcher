@@ -1,7 +1,8 @@
 # The game, as the launcher installs it. Horizon ships only Nightlies now (docs/release-flow.md), and
 # so does this fork: a run builds this fork's horizon-client for Linux, Windows (x64 and ARM64) and
-# macOS (Apple Silicon and Intel) and puts it into Horizon's own Nightly files (their exporters, horizon-prepare
-# and the rest are built from Mojang's jars on Horizon's private runner), then signs the checksums
+# macOS (Apple Silicon and Intel) and puts it into Horizon's own Nightly files (their exporters
+# and the rest are built from Mojang's jars on Horizon's private runner; on macOS this fork also
+# rebuilds horizon-prepare, so Prepare works on 10.15), then signs the checksums
 # for the nightly channel (SHA256SUMS.sig) and for this build's own version (SHA256SUMS.v2.sig,
 # nightly-<date>-<commit>, which current launchers require) and publishes them as this repository's `nightly` pre-release, titled
 # "Nightly <date> · <this fork's commit>". The one before stays a week as nightly-<its date>.
@@ -97,12 +98,17 @@ jobs:
             os: macos-15
             asset: horizon-macos-arm64.zip
             client: horizon-client
-          # Intel Macs: the same runner, another target.
+            preparer: horizon-prepare
+          # Intel Macs, including those on macOS 10.15.7 (Catalina): the last x86_64 runner
+          # GitHub offers, and the deployment target that keeps the client and preparer
+          # loadable there.
           - name: macos-x64
-            os: macos-15
+            os: macos-15-intel
             target: x86_64-apple-darwin
+            deploy_target: "10.15"
             asset: horizon-macos-x64.zip
             client: horizon-client
+            preparer: horizon-prepare
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.optional == true }}
     timeout-minutes: 180
@@ -127,12 +133,28 @@ jobs:
       - name: ALSA and udev headers
         if: runner.os == 'Linux'
         run: bash "$GITHUB_WORKSPACE/tools/ci/apt_install.sh" libasound2-dev libudev-dev
-      - name: Build the client
+      # Catalina: the SDK's default minimum is newer than 10.15, and macOS checks the Mach-O's
+      # minimum. x86_64 only: Apple Silicon starts at macOS 11.
+      - name: macOS 10.15.7 deployment target (Intel)
+        if: matrix.deploy_target
+        run: echo "MACOSX_DEPLOYMENT_TARGET=${{ matrix.deploy_target }}" >> "$GITHUB_ENV"
+      - name: Build the client and the macOS preparer
         run: |
           target=(); [[ -n "${{ matrix.target }}" ]] && target=(--target "${{ matrix.target }}")
           cargo build --release --locked -p horizon-client --bin horizon-client "${target[@]}"
           out=target/release; [[ -n "${{ matrix.target }}" ]] && out="target/${{ matrix.target }}/release"
           echo "CLIENT=$out/${{ matrix.client }}" >> "$GITHUB_ENV"
+          if [[ -n "${{ matrix.preparer }}" ]]; then
+            cargo build --release --locked -p horizon-prepare --bin "${{ matrix.preparer }}" "${target[@]}"
+            echo "PREPARER=$out/${{ matrix.preparer }}" >> "$GITHUB_ENV"
+          fi
+      - name: macOS 10.15.7 compatibility (Intel)
+        if: matrix.name == 'macos-x64'
+        run: |
+          python3 tools/macos_compat.py check "$CLIENT" --max 10.15.7 --arch x86_64
+          python3 tools/macos_compat.py check "$PREPARER" --max 10.15.7 --arch x86_64
+          "$CLIENT" --help > /dev/null
+          "$PREPARER" --help > /dev/null
       - uses: actions/download-artifact@v4
         with:
           name: upstream
@@ -160,10 +182,28 @@ jobs:
           [[ -n "$found" ]] || { echo "::error::Horizon's ${{ matrix.asset }} has no ${{ matrix.client }}"; exit 1; }
           cp "../$CLIENT" "$found"
           chmod +x "$found"
+          top=$(dirname "$found" | cut -d/ -f2)
+          # On macOS, the version's own horizon-prepare is used when its sources differ from the
+          # launcher's. Replace it too, so Prepare on 10.15 runs this fork's 10.15 build rather
+          # than Horizon's newer binary; add it when Horizon's zip has none, so the launcher
+          # never falls back to Python on a clean Catalina.
+          if [[ -n "${PREPARER:-}" ]]; then
+            preparer=$(find . -type f -name "${{ matrix.preparer }}" | head -1)
+            if [[ -z "$preparer" ]]; then
+              preparer="./$top/${{ matrix.preparer }}"
+              echo "Horizon's ${{ matrix.asset }} has no ${{ matrix.preparer }}; adding this fork's"
+            fi
+            cp "../$PREPARER" "$preparer"
+            chmod +x "$preparer"
+            if [[ "$RUNNER_OS" == macOS ]]; then codesign --force --sign - "$preparer"; fi
+            case "$preparer" in
+              "./$top/"*) ;;
+              *) echo "::error::$preparer is outside $top, so the repacked zip would leave it out"; exit 1 ;;
+            esac
+          fi
           # Horizon's Developer ID signature belonged to its own binary: sign this one ad hoc, as
           # Apple Silicon runs nothing unsigned.
           if [[ "$RUNNER_OS" == macOS ]]; then codesign --force --sign - "$found"; fi
-          top=$(dirname "$found" | cut -d/ -f2)
           case "${{ matrix.asset }}" in
             *.tar.gz) tar -czf "../dist/${{ matrix.asset }}" "$top" ;;
             *) if [[ "$RUNNER_OS" == Windows ]]; then 7z a -tzip "../dist/${{ matrix.asset }}" "$top" > /dev/null

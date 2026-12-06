@@ -1,0 +1,126 @@
+# Builds the launcher and the game for Intel Macs on macOS 10.15.7 (Catalina) and checks what
+# macOS checks before it starts a binary: the Mach-O's minimum system (LC_BUILD_VERSION) and the
+# frameworks it links. The runner is macOS 15 (GitHub's last x86_64 image), so the target is set
+# with MACOSX_DEPLOYMENT_TARGET; the binaries themselves are what a Catalina Mac loads. The
+# launcher is packaged as the release does it (packaging/macos/package.sh): Horizon.app, the
+# zip launchers update themselves from and the .dmg. A real Catalina Mac, or the VM described in
+# docs/macos-catalina.md, is still needed for the window and Metal rendering: a macOS VM has no
+# 3D acceleration.
+#
+# Run it from Actions -> macos-catalina -> Run workflow.
+name: macos-catalina
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  HORIZON_TELEMETRY_URL: "off"
+  MACOSX_DEPLOYMENT_TARGET: "10.15"
+
+jobs:
+  launcher:
+    runs-on: macos-15-intel
+    timeout-minutes: 150
+    env:
+      HORIZON_LAUNCHER_NO_SELF_UPDATE: "1"
+      HORIZON_NO_KEYCHAIN: "1"
+    defaults:
+      run:
+        working-directory: launcher
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher
+      - name: The runner and the toolchain
+        run: |
+          sw_vers
+          uname -m
+          rustc -vV | sed -n '1,4p'
+      - name: Build
+        run: cargo build --release --locked
+      - name: Runs on macOS 10.15.7
+        run: |
+          python3 ../tools/macos_compat.py check \
+            target/release/horizon-launcher --max 10.15.7 --arch x86_64
+          target/release/horizon-launcher --version
+          otool -l target/release/horizon-launcher |
+            grep -A4 -E 'LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX'
+      # The whole library suite runs on Linux in launcher.yml. On macOS some upstream tests
+      # depend on the machine, so run the ones this port changes.
+      - name: The Catalina checks in the library
+        run: |
+          cargo test --release --locked --lib the_major_version_of_sw_vers
+          cargo test --release --locked --lib every_language_has_every_string_the_code_asks_for
+          cargo test --release --locked --lib links_fall_back_to_the_built_in_ones
+      - name: Playing without an account
+        run: cargo test --release --locked --test offline_play
+      # The release's own packaging (packaging/macos/package.sh), so a failure there shows up
+      # before a launcher@ tag rather than at release time. The app, the zip launchers update
+      # themselves from and the .dmg all come from this Intel build.
+      - name: dmgbuild, for the installer
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dmgbuild"
+          "$RUNNER_TEMP/dmgbuild/bin/pip" install --quiet dmgbuild==1.6.5
+      - name: The app, zip and dmg a Catalina Mac can try
+        run: |
+          mkdir -p ../dist
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          DMGBUILD="$RUNNER_TEMP/dmgbuild/bin/dmgbuild" \
+            ../packaging/macos/package.sh "$PWD/target/release/horizon-launcher" "$version" ../dist x64
+          mv ../dist/horizon-launcher-macos-x64.zip ../dist/horizon-launcher-macos-x64-catalina.zip
+          mv ../dist/horizon-launcher-macos-x64.dmg ../dist/horizon-launcher-macos-x64-catalina.dmg
+          unzip -l ../dist/horizon-launcher-macos-x64-catalina.zip |
+            grep -q 'Horizon.app/Contents/MacOS/horizon-launcher' \
+            || { echo "::error::the zip has no Horizon.app"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: horizon-launcher-macos-x64-catalina
+          path: |
+            dist/horizon-launcher-macos-x64-catalina.zip
+            dist/horizon-launcher-macos-x64-catalina.dmg
+
+  game:
+    runs-on: macos-15-intel
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: game-macos-catalina
+      - name: The runner and the toolchain
+        run: |
+          sw_vers
+          uname -m
+          rustc -vV | sed -n '1,4p'
+      - name: Build the client and the preparer
+        run: |
+          cargo build --release --locked -p horizon-client --bin horizon-client
+          cargo build --release --locked -p horizon-prepare --bin horizon-prepare
+      - name: Runs on macOS 10.15.7
+        run: |
+          python3 tools/macos_compat.py check \
+            target/release/horizon-client --max 10.15.7 --arch x86_64
+          python3 tools/macos_compat.py check \
+            target/release/horizon-prepare --max 10.15.7 --arch x86_64
+          # Both exit after printing their arguments, before any window or GPU work.
+          target/release/horizon-client --help > /dev/null
+          target/release/horizon-prepare --help > /dev/null
+          otool -l target/release/horizon-client |
+            grep -A4 -E 'LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX'
+      - name: The game binaries a Catalina Mac can try
+        run: |
+          mkdir -p dist
+          (cd target/release && zip -q "$GITHUB_WORKSPACE/dist/horizon-macos-x64-catalina.zip" horizon-client horizon-prepare)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: horizon-macos-x64-catalina
+          path: dist/horizon-macos-x64-catalina.zip

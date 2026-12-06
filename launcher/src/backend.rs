@@ -873,13 +873,12 @@ pub fn installable_updates(releases: &[Release]) -> Vec<Release> {
 /// How often a launcher left open looks for new releases: they come out several times a day.
 pub const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
-/// The community, sponsor and website links and the official server's address, from
+/// The community and website links and the official server's address, from
 /// `launcher/links.json` on main, so they can change without a launcher release. An empty address
 /// hides its button (an empty `official_server`: no official server offered).
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Links {
     pub discord: String,
-    pub sponsor: String,
     pub website: String,
     /// The official server's address, as servers.dat lists it (`server_list::add_official`).
     pub official_server: String,
@@ -893,7 +892,6 @@ impl Default for Links {
     fn default() -> Self {
         Self {
             discord: "https://discord.gg/playhorizon".into(),
-            sponsor: "https://github.com/sponsors/ludovic111".into(),
             website: "https://playhorizon.dev".into(),
             official_server: crate::server_list::OFFICIAL_ADDRESS.into(),
             official_server_previous: crate::server_list::OFFICIAL_PREVIOUS
@@ -912,7 +910,6 @@ impl Links {
         if let Ok(serde_json::Value::Object(map)) = serde_json::from_str(text) {
             for (key, slot) in [
                 ("discord", &mut links.discord),
-                ("sponsor", &mut links.sponsor),
                 ("website", &mut links.website),
                 ("official_server", &mut links.official_server),
             ] {
@@ -2285,6 +2282,37 @@ fn download_for(
     }
 }
 
+/// The macOS major version, from `sw_vers -productVersion` (`10` on 10.15.7). `None` elsewhere,
+/// or when it can't be read.
+fn macos_major_version() -> Option<u32> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let out = std::process::Command::new("sw_vers")
+        .arg("-productVersion")
+        .output()
+        .ok()?;
+    macos_major_of(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `"10.15.7\n"` -> 10, split out so it is testable on every platform.
+fn macos_major_of(text: &str) -> Option<u32> {
+    text.trim().split('.').next()?.parse().ok()
+}
+
+#[cfg(test)]
+mod macos_version {
+    use super::macos_major_of;
+
+    #[test]
+    fn the_major_version_of_sw_vers() {
+        assert_eq!(macos_major_of("10.15.7\n"), Some(10));
+        assert_eq!(macos_major_of("11.0"), Some(11));
+        assert_eq!(macos_major_of(""), None);
+        assert_eq!(macos_major_of("unknown"), None);
+    }
+}
+
 /// The Java home for this version: a runtime for precompiled exporters, a JDK for older
 /// preparers or changed sources. Forward the selection to external preparers too.
 /// Else try the official launcher's Java in `games`, then download the runtime named by
@@ -2317,6 +2345,17 @@ fn java(
         Ok(jdk) => return Ok(jdk.home()),
         Err(e) => e,
     };
+    // Mojang's macOS Java 17, 21 and 25 are linked for macOS 11.0 (their Mach-O's
+    // LC_BUILD_VERSION minimum; its Java 8 is 10.7), so they cannot start on Catalina.
+    // BellSoft's Liberica JDKs are built for macOS 10.12 and later; `find` above picks an
+    // installed one up. Say so rather than download a runtime that cannot start.
+    if major >= 17 && macos_major_version().is_some_and(|macos| macos < 11) {
+        return Err(format!(
+            "{missing}\n  • Minecraft's Java {major} from Mojang needs macOS 11 or later. On macOS \
+             10.15, install Liberica JDK {major} (BellSoft builds it for 10.12 and later): \
+             https://bell-sw.com/pages/downloads/ — then try again."
+        ));
+    }
     let component = read_json(manifest)
         .and_then(|json| json["javaVersion"]["component"].as_str().map(String::from))
         .ok_or_else(|| missing.clone())?;
@@ -4462,13 +4501,6 @@ pub struct Settings {
     /// one now (the owner gate's screen).
     #[serde(default)]
     pub owner_notice_seen: bool,
-    /// Seconds a partner banner (the sidebar's card or the Servers page's banner) has been on
-    /// screen, over every start, up to `partner::SEEN_BEFORE_HIDE`: only then can the player hide it.
-    #[serde(default)]
-    pub partner_seen_secs: u64,
-    /// The player hid a partner banner: the sidebar's card and the Servers page's banner are both gone for good.
-    #[serde(default)]
-    pub partner_hidden: bool,
     /// What the window does while the game runs. Stays by default.
     #[serde(default)]
     pub while_playing: WhilePlaying,
@@ -6340,7 +6372,6 @@ pub fn {f}("
     fn links_fall_back_to_the_built_in_ones() {
         let defaults = Links::default();
         assert_eq!(defaults.discord, "https://discord.gg/playhorizon");
-        assert_eq!(defaults.sponsor, "https://github.com/sponsors/ludovic111");
         assert_eq!(defaults.website, "https://playhorizon.dev");
         // The file on main says the same thing as the defaults.
         assert_eq!(Links::parse(include_str!("../links.json")), defaults);
@@ -6358,10 +6389,10 @@ pub fn {f}("
             }
         );
         assert_eq!(
-            Links::parse(r#"{"discord": "", "sponsor": " "}"#),
+            Links::parse(r#"{"discord": "", "website": " "}"#),
             Links {
                 discord: String::new(),
-                sponsor: String::new(),
+                website: String::new(),
                 ..defaults.clone()
             }
         );

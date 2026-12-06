@@ -1,18 +1,52 @@
 # The macOS launcher: Horizon.app in a .dmg
 
-`package.sh BINARY VERSION OUTDIR` (run by `.github/workflows/launcher.yml` on macOS) makes:
+`package.sh BINARY VERSION OUTDIR [arm64|x64]` (run by `.github/workflows/launcher.yml` for both macOS
+builds) makes:
 
 - `Horizon.app`: `Contents/MacOS/horizon-launcher`, `Contents/Info.plist` (this folder's, bundle
-  id `dev.horizon.launcher`, macOS 11 or later), `Contents/Resources/horizon.icns`
+  id `dev.horizon.launcher`, macOS 10.15.7 or later on Intel, 11.0 on Apple Silicon),
+  `Contents/Resources/horizon.icns`
   (`packaging/icons`, from `cargo run -p xtask -- icons`).
-- `horizon-launcher-macos-arm64.dmg`: the installer. Opening it shows the app and a link to
+- `horizon-launcher-macos-ARCH.dmg`: the installer. Opening it shows the app and a link to
   Applications over `background.png` / `background@2x.png` (drawn from `background.html`); the
   player drags one onto the other. Built by [dmgbuild](https://github.com/dmgbuild/dmgbuild),
-  which writes the Finder layout without a GUI session.
-- `horizon-launcher-macos-arm64.zip`: the same app, zipped with `ditto`. The launcher updates
-  itself from this: inside Horizon.app it replaces the whole bundle (copied beside it, then
-  swapped in by renaming, then restarted); a bare `horizon-launcher` binary, as launchers before
-  the app shipped, finds the binary inside the zip and replaces only itself.
+  which writes the Finder layout without a GUI session. ARCH is the build's: `arm64`, or `x64`
+  for Intel Macs, Catalina included.
+- `horizon-launcher-macos-ARCH.zip`: the same app, zipped with `ditto`. Its name is the release
+  asset the launcher updates itself from (`backend.rs`'s `PLATFORMS`) and the one `install.sh`
+  downloads: inside Horizon.app it replaces the whole bundle (copied beside it, then swapped in
+  by renaming, then restarted); a bare `horizon-launcher` binary, as launchers before the app
+  shipped, finds the binary inside the zip and replaces only itself. `install.sh` puts
+  Horizon.app in `~/Applications` and starts it through a small `exec` wrapper in `~/.local/bin`:
+  macOS reports the path a process started from, so a symlink would hide the app from the
+  launcher's own updater.
+
+## macOS 10.15.7 (Catalina)
+
+Intel Macs on Catalina are supported by the x64 build. Two things make that true, and a
+release misses them if it is built the usual way on a newer Mac:
+
+- Build with `MACOSX_DEPLOYMENT_TARGET=10.15` (the CI's `macos-15-intel` job and
+  `.github/workflows/macos-catalina.yml` set it). Without it, the Mach-O's minimum follows the
+  builder's SDK and Catalina refuses to start it.
+- `Info.plist` says `LSMinimumSystemVersion` `10.15.7`.
+- `launcher/third_party/gpui-fast-apple` patches GPUI Fast's build script to compile its
+  Metal library for 10.15 (upstream marked it macOS 12), so a Catalina Mac loads the
+  precompiled shaders. The build needs Xcode's `xcrun metal`.
+- `launcher/third_party/gpui-fast-macos` patches GPUI Fast's drag images to use
+  `iconForFileType:` instead of `UTType`, so the app links no `UniformTypeIdentifiers.framework`
+  (macOS 11). `package.sh` refuses a binary that links it.
+
+`package.sh` refuses an x64 app that needs a newer system: it runs
+`tools/macos_compat.py check … --max 10.15.7 --arch x86_64`, which reads the Mach-O's
+`LC_BUILD_VERSION` and the linked frameworks (one from after Catalina, such as
+ScreenCaptureKit, would make the app unloadable there).
+
+Preparing the game needs Java 25. Mojang's own macOS Java 25 is built for macOS 11, so on
+Catalina install [Liberica JDK 25](https://bell-sw.com/pages/downloads/) (BellSoft builds it
+for macOS 10.12 and later) before pressing Prepare; the launcher finds it in
+`/Library/Java/JavaVirtualMachines`. The full test guide, including a Catalina VM and a real
+Mac, is [docs/macos-catalina.md](../../docs/macos-catalina.md).
 
 ## Signing and notarization
 
@@ -33,7 +67,10 @@ No entitlements are needed. The launcher checks an update's signature before swa
 Horizon.app in, and again where it lands; when it doesn't hold, the old app is put back.
 
 The switch is the repository variable `MACOS_SIGN_IDENTITY`: set to the identity's name, the
-builds sign and notarize; empty (as in forks), they are signed **ad hoc** as before.
+builds sign and notarize; empty (as in forks), they are signed **ad hoc** as before. This fork's
+`launcher.yml` runs on GitHub's hosted macOS runners, which have no signing keychain, so its
+builds are ad hoc and the Gatekeeper flow below applies; the Developer ID steps need a runner
+where `keychain.sh unlock` finds the keychain.
 
 ### The signing keychain on the Mac mini
 

@@ -3,7 +3,9 @@
 # two release assets, horizon-launcher-macos-ARCH.zip (what the launcher updates itself from;
 # older launchers find the binary inside it) and horizon-launcher-macos-ARCH.dmg (the installer:
 # the app and an Applications link over a background, to drag one onto the other). ARCH is the
-# binary's: arm64 (Apple Silicon, the default) or x64 (Intel).
+# binary's: arm64 (Apple Silicon, the default) or x64 (Intel, which also runs on macOS 10.15.7).
+# The Intel binary must have been built with MACOSX_DEPLOYMENT_TARGET=10.15 and is checked for it
+# here (tools/macos_compat.py) before it is signed.
 #
 #   packaging/macos/package.sh BINARY VERSION OUTDIR [arm64|x64]
 #
@@ -38,6 +40,19 @@ cp "$here/../icons/horizon.icns" "$app/Contents/Resources/horizon.icns"
 sed "s/@VERSION@/$version/g" "$here/Info.plist" > "$app/Contents/Info.plist"
 printf 'APPL????' > "$app/Contents/PkgInfo"
 plutil -lint "$app/Contents/Info.plist"
+
+# Intel Macs still on macOS 10.15.7 (Catalina) are supported: the binary's Mach-O minimum and the
+# frameworks it links must allow that system. The Apple Silicon build needs macOS 11, so this
+# check is Intel only. Build Intel with MACOSX_DEPLOYMENT_TARGET=10.15.
+if [[ "$arch" == x64 ]]; then
+  python3 "$here/../../tools/macos_compat.py" check \
+    "$app/Contents/MacOS/horizon-launcher" --max 10.15.7 --arch x86_64
+  minimum=$(plutil -extract LSMinimumSystemVersion raw -o - "$app/Contents/Info.plist")
+  [[ "$minimum" == "10.15.7" ]] || {
+    echo "Info.plist says macOS $minimum; the Intel build must say 10.15.7" >&2
+    exit 1
+  }
+fi
 
 identity=${MACOS_SIGN_IDENTITY:--}
 keychain=()

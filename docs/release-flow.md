@@ -416,6 +416,9 @@ and by hand; pushes to `launcher` and `launcher-*` branches only build.
   available yet, and Windows ARM64 installs the x64 build (under emulation) from a Nightly without an ARM64 one.
 - Published with `--latest=false`: the repository's latest release stays a game release. Notes list the pull
   requests under New and Fixed; Kira posts launcher releases without pinging.
+- macOS publishes `horizon-launcher-macos-arm64.dmg` and `horizon-launcher-macos-x64.dmg`:
+  `Horizon.app` for people to install from, built by `packaging/macos/package.sh`. The macOS zips are
+  what launchers update themselves from; they hold the same app. The Intel ones run on macOS 10.15.7.
 - Windows also publishes `horizon-launcher-setup.exe` (x64) and `horizon-launcher-setup-arm64.exe`, the launcher's
   binary under another name: with no
   arguments it opens the per-user setup (`launcher/src/installer.rs`) instead of Home, and

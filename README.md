@@ -70,7 +70,14 @@ It puts the launcher in the same place, with the same shortcuts.
 curl -fsSL https://github.com/gerdaroot/Horizon-Offline-Launcher/releases/latest/download/install.sh | sh
 ```
 
-Then start it with `horizon-offline-launcher`. On Linux it adds itself to the applications menu.
+Then start it with `horizon-offline-launcher`. On Linux it adds itself to the applications menu; on macOS the script installs `Horizon.app` in `~/Applications`, with the same command in `~/.local/bin`.
+
+**macOS 10.15.7 (Catalina):** the Intel download is built for Catalina (the installer picks
+it on Intel Macs); Apple Silicon needs macOS 11. Preparing the game needs Java 25, and
+Mojang's macOS Java 25 requires macOS 11: on Catalina install [Liberica JDK
+25](https://bell-sw.com/pages/downloads/) first (BellSoft builds it for 10.12 and later),
+then press Prepare. The launcher, the game, the CI checks and how to test on Catalina are in
+[docs/macos-catalina.md](docs/macos-catalina.md).
 
 ## First run
 
@@ -85,7 +92,7 @@ Your offline name is changed with the player button at the top right; its skin i
 
 **Will a jar of another version (1.21, say) work?** No. Horizon reproduces 26.3 exactly: its data and network protocol are tied to that version. The launcher checks the file's checksum and says so when the jar isn't the right one.
 
-**Preparing asks for Java.** Preparing needs Java 25. The launcher looks for it in other launchers and downloads it when it finds none. If that fails, install [Java 25](https://adoptium.net/temurin/releases/?version=25) and try again.
+**Preparing asks for Java.** Preparing needs Java 25. The launcher looks for it in other launchers and downloads it when it finds none. If that fails, install [Java 25](https://adoptium.net/temurin/releases/?version=25) and try again. On macOS 10.15 (Catalina) Mojang's and Temurin's Java 25 cannot run: install [Liberica JDK 25](https://bell-sw.com/pages/downloads/) instead (see the Catalina note above).
 
 **How do I play with friends?** Pause → Friends gives an invite code; LAN works too. Any server that lets players without an account in (`online-mode=false`) works; online-mode servers (Hypixel and the like) check every player's Minecraft license with Mojang and don't.
 
@@ -123,9 +130,14 @@ cargo build --release
 
 Linux needs `libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev` first.
 
+An Intel build that must run on Catalina is built with `MACOSX_DEPLOYMENT_TARGET=10.15`
+(`cd launcher && MACOSX_DEPLOYMENT_TARGET=10.15 cargo build --release`) and checked with
+`python3 ../tools/macos_compat.py check target/release/horizon-launcher --max 10.15.7 --arch x86_64`.
+GitHub Actions builds the Intel assets on `macos-15-intel` with that target and runs that check.
+
 GitHub Actions builds Windows, Linux and macOS (Apple Silicon and Intel):
 
-- A `launcher@1.4.4` tag: the launcher, with the Windows installer and the install scripts. It becomes the repository's latest release.
+- A `launcher@1.5.0` tag: the launcher — on macOS `Horizon.app`, zipped for its own updates and in a `.dmg` — with the Windows installer and the install scripts. It becomes the repository's latest release.
 - The game, like Horizon, ships as Nightlies: running the `game` workflow puts this fork's client into Horizon's current Nightly files and publishes them as the `nightly` pre-release, "Nightly <date> · <commit>". The previous one stays a week as `nightly-<date>`.
 
 Both are signed with the repository's key (the `RELEASE_SIGNING_KEY` secret); launchers refuse anything else.
@@ -208,7 +220,7 @@ irm https://github.com/gerdaroot/Horizon-Offline-Launcher/releases/latest/downlo
 curl -fsSL https://github.com/gerdaroot/Horizon-Offline-Launcher/releases/latest/download/install.sh | sh
 ```
 
-После установки лаунчер запускается командой `horizon-offline-launcher`. На Linux он сам добавит себя в меню приложений.
+После установки лаунчер запускается командой `horizon-offline-launcher`. На Linux он сам добавит себя в меню приложений; на macOS скрипт ставит `Horizon.app` в `~/Applications`, а та же команда появляется в `~/.local/bin`.
 
 ### Первый запуск
 
@@ -219,11 +231,13 @@ curl -fsSL https://github.com/gerdaroot/Horizon-Offline-Launcher/releases/latest
 
 Ник для офлайн-игры меняется вверху справа, кнопкой с именем игрока, а его скин — в «Настройки → Аккаунт».
 
+**macOS 10.15.7 (Catalina):** сборка для Intel рассчитана на Catalina (установщик сам выбирает её на Intel Mac), для Apple Silicon нужна macOS 11. Для подготовки игры нужна Java 25, а Java 25 от Mojang требует macOS 11: на Catalina сначала установите [Liberica JDK 25](https://bell-sw.com/pages/downloads/) (BellSoft собирает её для 10.12 и новее), затем нажмите «Подготовить». Подробности и проверка — в [docs/macos-catalina.md](docs/macos-catalina.md).
+
 ### Вопросы
 
 **Подойдёт jar другой версии, например 1.21?** Нет. Horizon воспроизводит именно 26.3, его данные и сетевой протокол привязаны к этой версии. Лаунчер проверяет контрольную сумму файла и, если jar не тот, прямо говорит об этом.
 
-**«Подготовка» просит Java.** Для подготовки нужна Java 25. Лаунчер ищет её у других лаунчеров и, если не находит, скачивает сам. Если не вышло, установите [Java 25](https://adoptium.net/temurin/releases/?version=25) и повторите.
+**«Подготовка» просит Java.** Для подготовки нужна Java 25. Лаунчер ищет её у других лаунчеров и, если не находит, скачивает сам. Если не вышло, установите [Java 25](https://adoptium.net/temurin/releases/?version=25) и повторите. На macOS 10.15 (Catalina) Java 25 от Mojang и Temurin не запускается: ставьте [Liberica JDK 25](https://bell-sw.com/pages/downloads/) (см. примечание о Catalina выше).
 
 **Как играть с друзьями?** Пауза → «Друзья» даёт код приглашения, LAN тоже работает. Подходит любой сервер, который пускает игроков без аккаунта (`online-mode=false`). Серверы с online-mode (Hypixel и подобные) проверяют лицензию каждого игрока у Mojang и не пустят.
 
@@ -263,7 +277,7 @@ cargo build --release
 
 GitHub Actions собирает Windows, Linux и macOS (Apple Silicon и Intel):
 
-- Тег `launcher@1.4.4` — лаунчер, с установщиком для Windows и скриптами установки. Становится последним релизом репозитория.
+- Тег `launcher@1.5.0` — лаунчер: на macOS `Horizon.app` в zip для самообновления и в `.dmg`, плюс установщик для Windows, и скрипты установки. Становится последним релизом репозитория.
 - Игра, как и у Horizon, выходит Nightly-сборками: запуск workflow `game` кладёт клиент этого форка в файлы текущего Nightly Horizon и публикует их пре-релизом `nightly`, «Nightly <дата> · <коммит>». Предыдущий хранится неделю как `nightly-<дата>`.
 
 Оба подписываются ключом репозитория (секрет `RELEASE_SIGNING_KEY`), всё остальное лаунчеры отвергают.

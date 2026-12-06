@@ -2,8 +2,9 @@
 
 A small desktop app that installs Horizon builds, prepares them from your own copy of
 Minecraft (a launcher's folder, or a `26.3.jar` you pick with "Choose jar…"), and starts the
-client or a dedicated server, with or without a Microsoft account. A fork of the Horizon
-launcher: see the [repository's README](../README.md) for what differs. Built with
+client or a dedicated server, with or without a Microsoft account. This fork carries no ads
+or sponsor surfaces. A fork of the Horizon launcher: see the [repository's README](../README.md)
+for what differs. Built with
 [GPUI Fast](https://github.com/longbridge/gpui-fast), a fork of Zed's UI framework
 [GPUI](https://www.gpui.rs) that draws unchanged views from the last frame; it has its own Cargo
 workspace and is not part of the game's builds.
@@ -237,7 +238,7 @@ The opening, then Play ([clip](docs/opening.webm)):
   keeping every field the launcher doesn't show and the servers joined with Direct Connection. The
   same from the command line: `horizon-launcher multiplayer [list|add|remove] [--instance <name>]`
   and `horizon-launcher play --server <address or name>`.
-- **Patch notes**: each release's notes, newest first, with a link to GitHub Sponsors. Quiet "Sponsor", "Discord" and "Website" links sit in the sidebar footer.
+- **Patch notes**: each release's notes, newest first. Quiet "Discord" and "Website" links sit in the sidebar footer.
 
 Data lives in the platform's data directory (`~/.local/share/horizon-launcher` on Linux,
 `~/Library/Application Support/horizon-launcher` on macOS, `%APPDATA%\horizon-launcher` on
@@ -282,9 +283,10 @@ page `servers.json` (the list), `servers/<name>/` (the servers created there) an
   Without one, `HTTPS_PROXY` and `HTTP_PROXY` are used when the launcher is started with them, and
   `NO_PROXY` names the hosts to reach directly, a modpack import's jars included. A server on this
   computer never goes through it.
-- **Links**: the Discord invite, the Sponsors page and the website come from `launcher/links.json` on main
-  (`{"discord": "...", "sponsor": "...", "website": "..."}`), so they change without a launcher release. Offline,
-  the launcher uses the same values built in; an empty address hides its button.
+- **Links**: the Discord invite and the website come from `launcher/links.json` on main
+  (`{"discord": "...", "website": "..."}`), so they change without a launcher release. Offline,
+  the launcher uses the same values built in; an empty address hides its button. There is no
+  sponsor or partner promo in this fork.
 
 Long pages, dialogs, the server console and data previews have a visible scrollbar when
 their content overflows. Drag the thumb or click the track to navigate without a mouse wheel.
@@ -347,7 +349,9 @@ set `HORIZON_LAUNCHER_NO_SELF_UPDATE=1` to keep launcher updates with the packag
 
 Launcher releases are tags: `launcher@X.Y.Z` runs the `launcher` workflow, which builds Linux, macOS
 and Windows and publishes `horizon-launcher-linux-x86_64.tar.gz`, `horizon-launcher-macos-arm64.zip`,
-`horizon-launcher-windows-x64.zip` (what launchers update themselves from) and the Windows installer
+`horizon-launcher-macos-x64.zip`, `horizon-launcher-windows-x64.zip` (what launchers update themselves
+from), the macOS installers `horizon-launcher-macos-arm64.dmg` and `horizon-launcher-macos-x64.dmg`
+(each holding `Horizon.app`; the x64 ones run on Intel Macs, Catalina included) and the Windows installer
 `Horizon-Offline-Launcher-Setup.exe` (`packaging/windows/setup.iss`), signed and marked latest. The version is built in from the tag
 (`HORIZON_LAUNCHER_VERSION`); `Cargo.toml`'s version is only what local builds report.
 
@@ -392,7 +396,7 @@ and don't set `%ERRORLEVEL%` / `$LASTEXITCODE`. Scripts that need the exit code 
     horizon-launcher play [--version <tag>] [--instance <name>] [--arg <ARG>]...   start the client; --arg passes an extra argument through (repeatable)
     horizon-launcher server [--dir <dir>] [--version <tag>] [--accept-eula]
     horizon-launcher notes [<tag>]                  patch notes as plain text
-    horizon-launcher links                          the Discord, sponsor and website links
+    horizon-launcher links                          the Discord and website links
     horizon-launcher game-args [<line>]             show or set the extra arguments the game starts with
     horizon-launcher update [--check]               Horizon and the launcher
     horizon-launcher logs [--lines N] [--crash]     the end of the game's log, or its newest crash report

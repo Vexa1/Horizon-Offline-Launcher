@@ -1,6 +1,6 @@
 [package]
 name = "horizon-launcher"
-version = "1.4.4"
+version = "1.5.0"
 edition = "2021"
 license = "MIT"
 description = "Horizon Offline Launcher: installs, prepares and starts Horizon without a Microsoft account"
@@ -11,7 +11,8 @@ description = "Horizon Offline Launcher: installs, prepares and starts Horizon w
 # The catalog and mod-owned trait injections share their generation rules.
 horizon-mod-api-gen = { path = "../crates/horizon-mod-api-gen" }
 # GPUI Fast (longbridge/gpui-fast): Zed's GPUI with retained views and cached scroll layers, under
-# its own name. wgpu renders on Linux, not blade (#3812).
+# its own name. wgpu renders on Linux, not blade (#3812). Two vendored copies lower it to macOS
+# 10.15.7; see the [patch.crates-io] section at the end.
 gpui = { package = "gpui-fast", version = "0.1.13" }
 gpui_platform = { package = "gpui-fast-platform", version = "0.1.13", features = ["wayland", "x11", "font-kit"] }
 ureq = { version = "2", features = ["json", "tls"], default-features = false }
@@ -116,3 +117,16 @@ syn = "2"
 
 [profile.release]
 strip = true
+# One optimization pass over the whole app (the game's profile does the same): the launcher
+# starts and redraws with less code to page in, at the cost of a slower release link.
+lto = "thin"
+
+[patch.crates-io]
+# GPUI Fast's macOS backend used NSWorkspace.iconForContentType with a UTType for drag
+# images, which links UniformTypeIdentifiers.framework (macOS 11). macOS 10.15 has no such
+# framework, so this copy uses iconForFileType; see third_party/gpui-fast-macos/PATCH.md.
+gpui-fast-macos = { path = "third_party/gpui-fast-macos" }
+# Its build script marked the prebuilt Metal shader library macOS 12. This copy builds it for
+# 10.15 instead, so the launcher loads the precompiled shaders (no run-time shader compile);
+# see third_party/gpui-fast-apple/PATCH.md.
+gpui-fast-apple = { path = "third_party/gpui-fast-apple" }
