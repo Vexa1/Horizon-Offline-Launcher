@@ -96,6 +96,19 @@ jobs:
           otool -l launcher/target/release/horizon-launcher |
             grep -A4 -E 'LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX'
 
+      # Catalina runs on Macs back to 2012 (Ivy Bridge), which have no LZCNT, and one unguarded
+      # LZCNT — or POPCNT on a Core 2 — is a crash before `main` there: the failure #7264 fixed on
+      # Windows. `tools/check_cpu_baseline.py` already guards the Linux musl release; this one
+      # ships to the oldest Intel Macs, so it looks at all three binaries too, and a build that
+      # would crash on the player's Mac is not published.
+      - name: No instruction older Intel Macs lack
+        run: |
+          rustup component add llvm-tools-preview
+          python3 tools/check_cpu_baseline.py \
+            launcher/target/release/horizon-launcher \
+            target/release/horizon-client \
+            target/release/horizon-prepare
+
       - name: dmgbuild, for the .dmg's Finder layout
         run: |
           python3 -m venv "$RUNNER_TEMP/dmgbuild"

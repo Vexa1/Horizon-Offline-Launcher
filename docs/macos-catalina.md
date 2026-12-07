@@ -33,6 +33,7 @@ regression fails the build rather than reaching a Catalina player.
 | The Mach-O minimum of the build | must be ≤ 10.15 | Set with `MACOSX_DEPLOYMENT_TARGET=10.15`; the SDK's default is newer |
 | `Info.plist` (Horizon.app) | must be ≤ 10.15.7 | `Info.plist` says 10.15.7 and `package.sh` refuses anything else; the zip and DMG hold it, and `install.sh` installs it |
 | Java 25, for Prepare | **macOS 11 from Mojang**; 10.15 from BellSoft | Checked from Mojang's `java-runtime-epsilon` manifest: its `bin/java` and `libjvm.dylib` have `minos 11.0` |
+| The CPUs of Catalina Macs | x86-64 with SSE2; LZCNT only from Haswell (2013) | `tools/check_cpu_baseline.py`, run by the release job: no POPCNT/LZCNT in the launcher, the client or the preparer |
 
 The Intel release assets, `horizon-launcher-macos-x64.zip` (the archive launchers update
 themselves from) and `horizon-launcher-macos-x64.dmg` (the installer), both hold
@@ -85,6 +86,15 @@ minimum with `otool`, and refuses a binary that links a framework introduced aft
 Catalina (ScreenCaptureKit, for example). It is the same check the release jobs run. A
 minimum of 10.15 is what macOS reports for 10.15.0 through 10.15.7; `Info.plist` carries
 the more precise `LSMinimumSystemVersion` 10.15.7.
+
+The minimum macOS says nothing about the instructions inside: Catalina Macs go back to
+2012, and an Ivy Bridge CPU (2012–2013) has no LZCNT, so one unguarded `lzcnt` in any of
+the three binaries is a crash before `main` — the failure an unguarded POPCNT caused on a
+Core 2 (#7264). Nothing in this tree asks for `-march=native`, `target-cpu=native` or any
+`target_feature` (mimalloc's C is compiled with the SDK's x86-64 default, and the only
+`#[target_feature]` code is aarch64 AES), but the C and assembly in dependencies can
+change with a `cargo update`, so the release job checks the built binaries with
+`tools/check_cpu_baseline.py` and publishes nothing if POPCNT or LZCNT is found.
 
 Packaging the launcher:
 
