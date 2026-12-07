@@ -2967,9 +2967,70 @@ fn strip_launcher_render_env(cmd: &mut Command) {
     }
 }
 
+/// The game's settings this launcher always starts with: the lowest values its own
+/// `options.txt` takes (`crates/horizon-client-render/src/options_file.rs`), chosen for the
+/// Intel Mac this fork ships to (mid-2012 MacBook Pro, HD Graphics 4000). Only values change:
+/// the game's code, names and defaults are untouched, and it writes the file back as the
+/// player changes settings; the next Play puts these back.
+pub const LOW_SETTINGS: [(&str, &str); 12] = [
+    // Vanilla's Video Settings, at its minimums.
+    ("renderDistance", "2"),
+    ("simulationDistance", "5"),
+    ("graphicsPreset", "fast"),
+    ("renderClouds", "false"),
+    ("particles", "2"),
+    ("ao", "false"),
+    ("biomeBlendRadius", "0"),
+    ("mipmapLevels", "0"),
+    ("entityDistanceScaling", "0.5"),
+    ("entityShadows", "false"),
+    ("enableVsync", "true"),
+    ("maxFps", "60"),
+];
+
+/// `text` with each of `settings` set: its line replaced where it has one, added at the end
+/// where it has none. Every other line keeps its place and its value, so a key this launcher
+/// does not set is never lost.
+fn with_settings(text: &str, settings: &[(&str, &str)]) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    for &(key, value) in settings {
+        let line = format!("{key}:{value}");
+        let found = lines
+            .iter_mut()
+            .find(|existing| existing.split_once(':').is_some_and(|(k, _)| k.trim() == key));
+        match found {
+            Some(existing) => *existing = line,
+            None => lines.push(line),
+        }
+    }
+    let mut out = lines.join("\n");
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out
+}
+
+/// Writes [`LOW_SETTINGS`] into `home`'s `options.txt`, the file the game reads at start.
+/// Called for every start, so a setting changed in the game is back at its safe value the next
+/// time Play is pressed.
+pub fn apply_low_settings(home: &Path) -> std::io::Result<PathBuf> {
+    let path = home.join("options.txt");
+    let text = fs::read_to_string(&path).unwrap_or_default();
+    let updated = with_settings(&text, &LOW_SETTINGS);
+    if updated != text {
+        fs::write(&path, updated)?;
+    }
+    Ok(path)
+}
+
 pub fn client_command(tag: &str) -> Command {
     let home = game_home();
     let _ = fs::create_dir_all(&home);
+    // Play, a world, a server and the command line all go through here: every start runs at
+    // these settings, whatever the game saved last time.
+    if let Err(e) = apply_low_settings(&home) {
+        eprintln!("Could not write the low settings to {}: {e}", home.display());
+    }
     let mut cmd = Command::new(client_program(tag));
     #[cfg(windows)]
     crate::windows_runtime::mark(&mut cmd, &version_dir(tag));
@@ -4676,6 +4737,10 @@ mod release_loading_tests;
 #[cfg(test)]
 #[path = "backend/java_tests.rs"]
 mod java_tests;
+
+#[cfg(test)]
+#[path = "backend/low_settings_tests.rs"]
+mod low_settings_tests;
 
 #[cfg(test)]
 mod tests {

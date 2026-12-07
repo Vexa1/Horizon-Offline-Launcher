@@ -108,6 +108,7 @@ jobs:
           cargo test --release --locked -p horizon-release-sign
           (cd launcher && cargo test --release --locked --lib signed::)
           (cd launcher && cargo test --release --locked --lib backend::tests::platform_assets_are_published)
+          (cd launcher && cargo test --release --locked --lib backend::low_settings_tests)
 
       - name: Runs on macOS 10.15.7
         run: |
@@ -242,6 +243,8 @@ jobs:
           Download horizon-launcher-macos-x64.dmg, open it and drag Horizon onto Applications. The first time, right-click Horizon in Applications and choose Open (the build is ad-hoc signed, not notarized).
 
           Prepare needs Java 25: install Liberica JDK 25 (BellSoft builds it for macOS 10.12 and later) before pressing Prepare. The launcher installs the matching game build from this repository by itself.
+
+          Every Play starts the game at the settings this Mac can run: render distance 2, simulation distance 5, Fast graphics, clouds off, minimal particles, smooth lighting off, biome blend 0, mipmaps 0, entity distance 0.5, entity shadows off, VSync on, 60 FPS cap. The launcher writes them into options.txt before each start; only values change, the Video Settings screen still changes them and the next Play restores these.
           EOF
 
           # What changed and why, from the commits since the last launcher release (through the
