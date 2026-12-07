@@ -68,6 +68,28 @@ jobs:
             echo "HORIZON_LAUNCHER_TAG=launcher@$version"
           } >> "$GITHUB_ENV"
 
+      # A version ships once. `gh release create` would attach a release to a tag that already
+      # points at another commit, and the publish step below then edits that release and
+      # re-uploads its assets -- shipping this build under the name of a different one. The
+      # version has to be bumped instead. Runs before the ~40 minute build.
+      - name: The version has not been released
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ref="repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG"
+          if sha=$(gh api "$ref" --jq .object.sha 2>/dev/null); then
+            # An annotated tag's ref points at a tag object: peel it to the commit it names.
+            if [[ $(gh api "$ref" --jq .object.type) == tag ]]; then
+              sha=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .object.sha)
+            fi
+            if [[ "$sha" != "$GITHUB_SHA" ]]; then
+              echo "::error::$TAG already points at $sha, not $GITHUB_SHA: bump the version in launcher/Cargo.toml"
+              exit 1
+            fi
+            echo "$TAG exists and names this commit: re-running a release, not replacing one."
+          fi
+
       - name: Build the launcher
         working-directory: launcher
         run: cargo build --release --locked
