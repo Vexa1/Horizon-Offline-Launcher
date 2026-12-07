@@ -382,6 +382,12 @@ impl Flat {
         ) -> wgpu::RenderPipeline,
         solid: impl Fn(&wgpu::PipelineLayout, &str, &str, &str) -> SolidPipeline,
     ) -> Option<Self> {
+        // This GPU refused these pipelines before (Intel's Gen7 Metal refuses every compute
+        // one): draw the sections one call each, as on every backend where `wanted` is false,
+        // without asking the driver to compile what it cannot.
+        if super::compute::skip_logged("Flatten section draws", "sections drawn one call each") {
+            return None;
+        }
         let vertex = wgpu::ShaderStages::VERTEX;
         let compute = wgpu::ShaderStages::COMPUTE;
         let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -543,6 +549,7 @@ impl Flat {
         };
         let internal = pollster::block_on(internal.pop());
         if let Some(e) = internal.or(pollster::block_on(validation.pop())) {
+            super::compute::refused_by("Flatten section draws", &e);
             log::warn!(
                 "Horizon renderer: sections drawn one call each (the device did not compile their shader: {e})"
             );

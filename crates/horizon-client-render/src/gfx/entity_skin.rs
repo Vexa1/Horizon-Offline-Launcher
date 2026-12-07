@@ -231,6 +231,10 @@ impl EntitySkin {
         {
             return None;
         }
+        // A refused pipeline is remembered: no later build or start compiles it again.
+        if super::compute::skip_logged("Entity skinning", "entity models are posed on the CPU") {
+            return None;
+        }
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -248,6 +252,7 @@ impl EntitySkin {
         let layout = pipeline.get_bind_group_layout(0);
         let internal = pollster::block_on(internal.pop());
         if let Some(e) = internal.or(pollster::block_on(validation.pop())) {
+            super::compute::refused_by("Entity skinning", &e);
             log::warn!("Horizon renderer: entity models posed on the CPU ({e})");
             return None;
         }

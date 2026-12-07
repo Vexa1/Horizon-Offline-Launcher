@@ -458,7 +458,7 @@ impl Displacement {
         steps: bool,
         normals: &wgpu::TextureView,
         shadow: bool,
-    ) -> Self {
+    ) -> Option<Self> {
         let buffer = |label, size, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -572,6 +572,13 @@ impl Displacement {
                 cells.min(SHADOW_CELLS)
             })
         });
+        // A device that refuses compute pipelines (Intel's Gen7 Metal) draws the pack's flat
+        // faces instead: no placeholder pipeline can then be used in a pass.
+        if super::compute::skip_logged("Displacement pick", "the pack's flat faces draw") {
+            return None;
+        }
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Displacement pick"),
             source: wgpu::ShaderSource::Wgsl(PICK.into()),
@@ -590,7 +597,13 @@ impl Displacement {
             compilation_options: Default::default(),
             cache: None,
         });
-        Self {
+        if let Some(e) = pollster::block_on(internal.pop()).or(pollster::block_on(validation.pop()))
+        {
+            super::compute::refused_by("Displacement pick", &e);
+            log::warn!("Horizon renderer: shader pack displacement off ({e})");
+            return None;
+        }
+        Some(Self {
             distance,
             vertices,
             sections,
@@ -599,7 +612,7 @@ impl Displacement {
             shadow,
             draw_layout,
             drawn: 0,
-        }
+        })
     }
 
     /// Copies the solid quads of `near` (nearest first) and picks this frame's in `encoder`.

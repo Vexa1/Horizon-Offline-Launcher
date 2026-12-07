@@ -405,6 +405,10 @@ impl SpriteAnimator {
 /// the layout is asked for — inside the scopes that error is caught, outside
 /// them it is uncaptured and panics (#3866).
 fn pipeline(device: &wgpu::Device) -> Option<(wgpu::ComputePipeline, wgpu::BindGroupLayout)> {
+    // A refused pipeline is remembered: no later build or start compiles it again.
+    if super::compute::skip_logged("Animated sprites", "sprite frames are mixed on the CPU") {
+        return None;
+    }
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -424,6 +428,7 @@ fn pipeline(device: &wgpu::Device) -> Option<(wgpu::ComputePipeline, wgpu::BindG
     match internal.or(pollster::block_on(validation.pop())) {
         None => Some((pipeline, layout)),
         Some(e) => {
+            super::compute::refused_by("Animated sprites", &e);
             log::warn!("Horizon renderer: animated sprites drawn on the CPU ({e})");
             None
         }

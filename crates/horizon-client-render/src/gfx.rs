@@ -162,6 +162,7 @@ mod arena;
 pub mod capture;
 pub mod compositor;
 pub(crate) mod core_lines;
+mod compute;
 mod cull;
 mod end_sky;
 pub mod entity_skin;
@@ -203,6 +204,7 @@ mod pack_weather;
 mod page_runs;
 pub mod panorama;
 mod readback;
+mod render_paths;
 mod resident;
 mod reuse;
 mod stars;
@@ -2381,6 +2383,28 @@ fn startup_step(step: std::fmt::Arguments) {
     log::info!("Horizon renderer: {step}");
     log::logger().flush();
 }
+/// One step of a renderer build, logged in milliseconds when it ends: the
+/// lines a slow start is read from. A build whose steps are not logged cannot
+/// be profiled from a player's log (a Mac has no profiler attached).
+struct Phase {
+    what: &'static str,
+    started: std::time::Instant,
+}
+impl Phase {
+    fn start(what: &'static str) -> Self {
+        Self {
+            what,
+            started: std::time::Instant::now(),
+        }
+    }
+    fn end(self) {
+        startup_step(format_args!(
+            "{} in {} ms",
+            self.what,
+            self.started.elapsed().as_millis()
+        ));
+    }
+}
 /// How far the first frame on a new device got, for `startup_step`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FirstFrame {
@@ -2544,6 +2568,11 @@ impl Renderer {
         linear_pack: bool,
         hdr_float: bool,
     ) -> Result<Self> {
+        let whole = Phase::start(if previous.is_none() {
+            "the renderer's first build"
+        } else {
+            "the renderer's rebuild"
+        });
         let Opened {
             instance,
             surface,
@@ -2591,9 +2620,34 @@ impl Renderer {
             log::info!("Horizon: {split} block textures per array (the GPU's limit)");
         }
         let info = adapter.get_info();
+        // Which optional pipelines this device can build at all: a refusal is
+        // remembered, so no later build or start asks again (compute.rs).
+        compute::set_adapter(&info);
+        // Safe render: one call per section, no occlusion culling, no
+        // multi-draw (render_paths.rs).
+        let safe_env = std::env::var("HORIZON_SAFE_RENDER").ok();
+        let safe_paths = render_paths::safe(&info, safe_env.as_deref());
+        let cull_env = std::env::var("HORIZON_GPU_CULL");
+        let paths = render_paths::choose(
+            &info,
+            safe_env.as_deref(),
+            render_paths::Paths {
+                multi_draw: device
+                    .features()
+                    .contains(wgpu::Features::INDIRECT_FIRST_INSTANCE)
+                    && adapter
+                        .get_downlevel_capabilities()
+                        .flags
+                        .contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION),
+                occlusion: cull::Cull::supported(&adapter, &device).is_some()
+                    && occlusion_culling_requested(&info, cull_env.as_deref().ok()),
+                flat: flat::wanted(&adapter, &device),
+            },
+        );
         crate::graphics::suggest_reduced_far_detail(crate::graphics::lod_capped(&info));
         let size = window.inner_size();
         let max_side = device.limits().max_texture_dimension_2d;
+        let device_phase = Phase::start("the device and the surface");
         let (config, present_modes, hdr_output) = if let Some(surface) = &surface {
             let mut config = surface
                 .get_default_config(
@@ -2668,6 +2722,7 @@ impl Renderer {
             }
             (config, Vec::new(), hdr_output)
         };
+        device_phase.end();
         let offscreen = surface
             .is_none()
             .then(|| Self::offscreen_target(&device, &config));
@@ -2702,6 +2757,7 @@ impl Renderer {
         let generation = reuse.begin();
         let kept = reuse.on(&device);
         let pipelines_step = crate::spans::startup::step("renderer.pipelines_textures");
+        let terrain_phase = Phase::start("the terrain pipelines");
         let terrain_step = crate::spans::startup::step("renderer.terrain_pipelines");
         let gpu_timer = timing::GpuTimer::new(&device, &queue);
         let shader = kept.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -3176,6 +3232,7 @@ impl Renderer {
             Some(alpha_blend),
         );
         drop(terrain_step);
+        terrain_phase.end();
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Horizon globals"),
             size: std::mem::size_of::<Globals>() as u64,
@@ -3215,6 +3272,7 @@ impl Renderer {
         let gl = adapter.get_info().backend == wgpu::Backend::Gl;
         // Keep every colour layer's companion, split by the same device limit. Native
         // material stages read the first array; terrain packs stitch all of them.
+        let textures_phase = Phase::start("the block textures");
         let pbr_maps = prepared
             .pbr
             .map(|(normals, specular, levels, map_layers, size)| {
@@ -3327,6 +3385,7 @@ impl Renderer {
                 ..Default::default()
             });
         let sprite_views = sprite_views(&sprite_textures, &sprite_unused, None);
+        textures_phase.end();
         let sprite_sampler = device.create_sampler(&sprite_sampler_descriptor(1));
         let sprite_nearest = device.create_sampler(&SPRITE_NEAREST);
         let lightmap = device.create_texture(&wgpu::TextureDescriptor {
@@ -3436,6 +3495,7 @@ impl Renderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let atlas_phase = Phase::start("the shared atlas");
         let (atlas_pixels, atlas_width, atlas_height) = hud_atlas;
         let limit = device.limits().max_texture_dimension_2d;
         if atlas_width.max(atlas_height) > limit {
@@ -3530,6 +3590,8 @@ impl Renderer {
             &glint_sampler,
         )?;
         hud.atlas_texture = Some(atlas.clone());
+        atlas_phase.end();
+        let entity_phase = Phase::start("the entity and item pipelines");
         let entity_step = crate::spans::startup::step("renderer.entity_pipelines");
         let entity_shader = kept.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Horizon entities"),
@@ -4212,6 +4274,8 @@ impl Renderer {
             cache: None,
         });
         drop(entity_step);
+        entity_phase.end();
+        let rest_phase = Phase::start("the remaining pipelines and textures");
         // WorldBorderRenderer: misc/forcefield.png as a MipmappedTexture
         // (repeat, linear minification with mipmaps, nearest magnification).
         let forcefield_size = forcefield.1;
@@ -4487,7 +4551,9 @@ impl Renderer {
         });
         let static_entity_index_quads = 1 << 14;
         let static_entity_indices = Self::quad_indices(&device, static_entity_index_quads);
-        let flat_wanted = flat::wanted(&adapter, &device);
+        // Safe render draws every section itself: the compute pass that would flatten
+        // them is what some drivers get wrong.
+        let flat_wanted = paths.flat;
         // Metal draws solid terrain in two passes (`split_solid`): meshes put all
         // their opaque quads first, so each pass draws its part in a run or two.
         crate::mesher::group_parts(adapter.get_info().backend == wgpu::Backend::Metal);
@@ -4582,13 +4648,7 @@ impl Renderer {
                 );
                 visbuffer::Visbuffer::new(&device, &bindings, f, frame_format, &sprite_constants)
             });
-        let multi_draw = device
-            .features()
-            .contains(wgpu::Features::INDIRECT_FIRST_INSTANCE)
-            && adapter
-                .get_downlevel_capabilities()
-                .flags
-                .contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION);
+        let multi_draw = paths.multi_draw;
         let batchable = translucent_batchable(&adapter.get_info(), multi_draw);
         crate::graphics::offer_translucent_batching(batchable);
         let translucent_batching = batchable && translucent_batching;
@@ -4644,10 +4704,11 @@ impl Renderer {
         // HORIZON_GPU_CULL=0 turns occlusion culling off, `all` culls every
         // frame however few its draws and little it hides, `shader` tests in
         // the shader as on Metal (A/B checks).
-        let cull_env = std::env::var("HORIZON_GPU_CULL");
         let adapter_info = adapter.get_info();
-        let cull = cull::Cull::supported(&adapter, &device)
-            .filter(|_| occlusion_culling_requested(&adapter_info, cull_env.as_deref().ok()))
+        let cull = paths
+            .occlusion
+            .then(|| cull::Cull::supported(&adapter, &device))
+            .flatten()
             .map(|depth_test| match cull_env.as_deref() {
                 Ok("shader") => cull::DepthTest::InShader,
                 _ => depth_test,
@@ -4672,6 +4733,7 @@ impl Renderer {
             frame_format,
         );
         let panorama = panorama::Panorama::new(&device, frame_format, panorama_faces);
+        rest_phase.end();
         drop(pipelines_step);
         reuse.finish(generation);
         if previous.is_some() {
@@ -4692,8 +4754,34 @@ impl Renderer {
                 },
                 on_off(gpu_timer.is_some()),
             ));
+            // What this start runs, and what the device refused: the lines to read a
+            // broken picture from (HORIZON_SAFE_RENDER overrides the choice).
+            startup_step(format_args!(
+                "render paths: {}; sections {}; occlusion culling {}; multi-draw {}",
+                match safe_paths {
+                    Some(why) => format!("safe render on ({why})"),
+                    None => "the device's own".to_owned(),
+                },
+                if flat.is_some() {
+                    "flat draws"
+                } else {
+                    "one call each"
+                },
+                on_off(cull.is_some()),
+                on_off(multi_draw),
+            ));
+            let skipped = compute::skipped();
+            startup_step(format_args!(
+                "optional compute pipelines skipped: {}",
+                if skipped.is_empty() {
+                    "none".to_owned()
+                } else {
+                    skipped.join(", ")
+                }
+            ));
         }
         let world_primitives = world_primitives::WorldPrimitives::new(&device, frame_format);
+        whole.end();
         Ok(Self {
             display: DisplayWatch::default(),
             display_fresh: false,
@@ -7604,6 +7692,7 @@ impl Renderer {
                 self.frame_gen.frames(
                     &self.device,
                     &self.queue,
+                    &self.world_post,
                     self.surface.as_ref(),
                     self.offscreen.as_ref(),
                     &self.window,
@@ -10992,9 +11081,7 @@ impl Renderer {
                 native.timing.as_mut(),
             );
         } else if let (Some((_, generated)), Some((_, depth))) = (&fg_frames, &scaled) {
-            let world = self
-                .frame_gen
-                .world(&self.device, &self.world_post, &self.config);
+            let world = self.frame_gen.world();
             self.world_post
                 .finish(&self.queue, &mut encoder, &world, self.own_timing.as_mut());
             let camera = frame_gen::Camera {

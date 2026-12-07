@@ -278,7 +278,14 @@ fn device_to_view(near: f32, far: f32, fov_y: f32, aspect: f32) -> [f32; 4] {
 
 impl Interpolation {
     /// For frames of `display` size; the render size may change between dispatches.
-    pub fn new(device: &wgpu::Device, display: [u32; 2]) -> Self {
+    pub fn new(device: &wgpu::Device, display: [u32; 2]) -> Option<Self> {
+        // A device that refuses these pipelines (Intel's Gen7 Metal refuses every compute
+        // one) turns frame generation off instead of panicking in a placeholder.
+        if super::super::compute::skip_logged("Frame interpolation", "frame generation is off") {
+            return None;
+        }
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Frame interpolation"),
             source: wgpu::ShaderSource::Wgsl(include_str!("interpolation.wgsl").into()),
@@ -294,7 +301,13 @@ impl Interpolation {
             })
         };
         let view = |t: wgpu::Texture| t.create_view(&Default::default());
-        Self {
+        if let Some(e) = pollster::block_on(internal.pop()).or(pollster::block_on(validation.pop()))
+        {
+            super::super::compute::refused_by("Frame interpolation", &e);
+            log::warn!("Horizon renderer: frame generation off ({e})");
+            return None;
+        }
+        Some(Self {
             display,
             pipelines: Pipelines {
                 prepare: pipeline("prepare_pass"),
@@ -342,7 +355,7 @@ impl Interpolation {
             ),
             previous: None,
             render: None,
-        }
+        })
     }
 
     /// The frame halfway between the previous dispatch's `color` and this one's, into
@@ -717,8 +730,8 @@ mod tests {
             );
         }
         let object_motion = object_motion.create_view(&Default::default());
-        let mut flow = OpticalFlow::new(&device, size);
-        let mut interpolation = Interpolation::new(&device, size);
+        let mut flow = OpticalFlow::new(&device, size).expect("the device builds the optical flow pipelines");
+        let mut interpolation = Interpolation::new(&device, size).expect("the device builds the interpolation pipelines");
         let frames: Vec<_> = shifts
             .iter()
             .map(|s| {

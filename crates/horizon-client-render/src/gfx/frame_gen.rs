@@ -205,11 +205,15 @@ impl FrameGen {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        post: &super::world_post::Post,
         surface: Option<&Arc<wgpu::Surface<'static>>>,
         offscreen: Option<&wgpu::Texture>,
         window: &Arc<winit::window::Window>,
         config: &wgpu::SurfaceConfiguration,
     ) -> Option<(wgpu::Texture, wgpu::Texture)> {
+        if !self.ensure(device, post, config) {
+            return None;
+        }
         let Some(surface) = surface else {
             let real = offscreen.cloned().unwrap_or_else(|| frame(device, config));
             if self
@@ -241,46 +245,72 @@ impl FrameGen {
         pair
     }
 
-    /// The world's target at the screen's size this frame, where `Post::finish` draws.
-    pub fn world(
+    /// Makes this size's GPU state (the frame's world target, the interpolation's and the
+    /// optical flow's pipelines) when it is missing or the size changed: false when the device
+    /// refused one of their compute pipelines, which turns frame generation off for the run
+    /// (its frames then draw themselves, as with it off).
+    fn ensure(
         &mut self,
         device: &wgpu::Device,
         post: &super::world_post::Post,
         config: &wgpu::SurfaceConfiguration,
-    ) -> wgpu::TextureView {
+    ) -> bool {
         let size = [config.width, config.height];
-        if self.gpu.as_ref().is_none_or(|g| g.size != size) {
-            let world = device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some("Frame generation world"),
-                    size: wgpu::Extent3d {
-                        width: size[0],
-                        height: size[1],
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: config.format.remove_srgb_suffix(),
-                    // COPY_SRC: the interpolation keeps it as the previous frame.
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING
-                        | wgpu::TextureUsages::COPY_SRC,
-                    view_formats: &[],
-                })
-                .create_view(&Default::default());
-            let interpolation = interpolation::Interpolation::new(device, size);
-            self.gpu = Some(Gpu {
-                size,
-                flow: optical_flow::OpticalFlow::new(device, size),
-                world_group: post.bind(device, &world),
-                output_group: post.bind(device, interpolation.output()),
-                interpolation,
-                world,
-                reset: true,
-            });
+        if self.gpu.as_ref().is_some_and(|g| g.size == size) {
+            return true;
         }
-        self.gpu.as_ref().expect("made above").world.clone()
+        let world = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("Frame generation world"),
+                size: wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: config.format.remove_srgb_suffix(),
+                // COPY_SRC: the interpolation keeps it as the previous frame.
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        // Before the present thread acquires a frame for it: a device that refuses these
+        // pipelines must not hold one it cannot draw.
+        let Some(interpolation) = interpolation::Interpolation::new(device, size) else {
+            self.off();
+            return false;
+        };
+        let Some(flow) = optical_flow::OpticalFlow::new(device, size) else {
+            self.off();
+            return false;
+        };
+        self.gpu = Some(Gpu {
+            size,
+            flow,
+            world_group: post.bind(device, &world),
+            output_group: post.bind(device, interpolation.output()),
+            interpolation,
+            world,
+            reset: true,
+        });
+        true
+    }
+
+    /// Frame generation stops for the run: the device cannot draw it.
+    fn off(&mut self) {
+        self.stop();
+        self.on = false;
+        self.paused = true;
+        self.gpu = None;
+    }
+
+    /// This frame's world at the screen's size, where `Post::finish` draws (`frames` made it).
+    pub fn world(&self) -> wgpu::TextureView {
+        self.gpu.as_ref().expect("frames() made it").world.clone()
     }
 
     /// Copy the world (`world`) onto `screen` for the real frame, and draw the made

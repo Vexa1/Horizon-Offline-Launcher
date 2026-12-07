@@ -101,6 +101,46 @@ impl GpuTimer {
                 state: Arc::new(AtomicU8::new(FREE)),
             })
             .collect();
+        // Without timestamp writes inside encoders a compute pass marks each frame's bounds:
+        // a device that refuses that pipeline (Intel's Gen7 Metal refuses every compute one)
+        // gets no timer rather than a placeholder in a pass.
+        let markers = if device
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
+        {
+            None
+        } else {
+            if super::compute::skip_logged("Frame timestamp", "the GPU timer is off") {
+                return None;
+            }
+            let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Frame timestamp"),
+                source: wgpu::ShaderSource::Wgsl(MARKER.into()),
+            });
+            let start = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("Frame timestamp"),
+                layout: None,
+                module: &module,
+                entry_point: Some("mark"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+            let _ = start.get_bind_group_layout(0);
+            if let Some(e) = pollster::block_on(internal.pop())
+                .or(pollster::block_on(validation.pop()))
+            {
+                super::compute::refused_by("Frame timestamp", &e);
+                log::warn!("Horizon renderer: GPU timer off ({e})");
+                return None;
+            }
+            Some(Markers {
+                start,
+                module,
+                end: None,
+            })
+        };
         Some(Self {
             queries,
             resolve,
@@ -108,27 +148,7 @@ impl GpuTimer {
             current: None,
             next: 0,
             period_ns: queue.get_timestamp_period(),
-            markers: (!device
-                .features()
-                .contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS))
-            .then(|| {
-                let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some("Frame timestamp"),
-                    source: wgpu::ShaderSource::Wgsl(MARKER.into()),
-                });
-                Markers {
-                    start: device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                        label: Some("Frame timestamp"),
-                        layout: None,
-                        module: &module,
-                        entry_point: Some("mark"),
-                        compilation_options: Default::default(),
-                        cache: None,
-                    }),
-                    module,
-                    end: None,
-                }
-            }),
+            markers,
             resolved: Vec::new(),
         })
     }

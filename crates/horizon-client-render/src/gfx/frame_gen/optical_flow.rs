@@ -165,7 +165,14 @@ fn whole(b: &wgpu::Buffer) -> wgpu::BindingResource<'_> {
 
 impl OpticalFlow {
     /// For frames of `display` size.
-    pub fn new(device: &wgpu::Device, display: [u32; 2]) -> Self {
+    pub fn new(device: &wgpu::Device, display: [u32; 2]) -> Option<Self> {
+        // A device that refuses these pipelines (Intel's Gen7 Metal refuses every compute
+        // one) turns frame generation off instead of panicking in a placeholder.
+        if super::super::compute::skip_logged("Optical flow", "frame generation is off") {
+            return None;
+        }
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Optical flow"),
             source: wgpu::ShaderSource::Wgsl(include_str!("optical_flow.wgsl").into()),
@@ -320,7 +327,13 @@ impl OpticalFlow {
                 (11, whole(&scd_next_histogram)),
             ],
         );
-        Self {
+        if let Some(e) = pollster::block_on(internal.pop()).or(pollster::block_on(validation.pop()))
+        {
+            super::super::compute::refused_by("Optical flow", &e);
+            log::warn!("Horizon renderer: frame generation off ({e})");
+            return None;
+        }
+        Some(Self {
             display,
             pipelines,
             params,
@@ -337,7 +350,7 @@ impl OpticalFlow {
             resource_frame: 0,
             frame_index: 0,
             first: true,
-        }
+        })
     }
 
     /// The flow from the previous call's `color` to this one's. `color`: `display` size,
@@ -643,7 +656,7 @@ pub(super) mod tests {
         // Scene changes are told by the luma's histogram: a much darker frame.
         let dark: Vec<u8> = pattern(size, 2, [0, 0]).iter().map(|v| v / 5).collect();
         let other = upload(&device, &queue, size, &dark);
-        let mut flow = OpticalFlow::new(&device, size);
+        let mut flow = OpticalFlow::new(&device, size).expect("the device builds the optical flow pipelines");
         // The first 6 frames after a reset are scene changes.
         run(&device, &queue, &mut flow, &still, true);
         for _ in 0..6 {
@@ -685,7 +698,7 @@ pub(super) mod tests {
             .flat_map(|_| [0, 0, 0, 255])
             .collect();
         let dark = upload(&device, &queue, size, &dark_pixels);
-        let mut flow = OpticalFlow::new(&device, size);
+        let mut flow = OpticalFlow::new(&device, size).expect("the device builds the optical flow pipelines");
         run(&device, &queue, &mut flow, &bright, true);
         for _ in 0..6 {
             run(&device, &queue, &mut flow, &bright, false);
