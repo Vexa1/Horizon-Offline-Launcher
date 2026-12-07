@@ -246,12 +246,14 @@ jobs:
 
           # What changed and why, from the commits since the last launcher release (through the
           # compare API, so the checkout stays shallow); a first release describes itself.
+          # `gh api` hands jq the response as it is (snake_case), not the camelCase fields the
+          # typed `gh` commands name: `.tagName` is null here, and startswith() stops the step.
           previous=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq '[.[] | select(.tagName | startswith("launcher@"))][0].tagName // empty')
+            --jq '[.[] | select(.tag_name | startswith("launcher@"))][0].tag_name // empty')
           if [[ "$previous" == "$TAG" ]]; then
             # A re-run, whose release already exists: compare with the one before it.
             previous=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-              --jq '[.[] | select(.tagName | startswith("launcher@"))][1].tagName // empty')
+              --jq '[.[] | select(.tag_name | startswith("launcher@"))][1].tag_name // empty')
           fi
           if [[ -n "$previous" ]]; then
             gh api "repos/$GITHUB_REPOSITORY/compare/${previous}...${GITHUB_SHA}" \
