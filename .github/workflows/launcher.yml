@@ -212,11 +212,13 @@ jobs:
           if [[ -f dist/game/SHA256SUMS.sig ]]; then
             game_files+=(dist/game/SHA256SUMS.sig)
           fi
+          # Both are full public releases: never a draft, never a prerelease.
           if gh release view "$GAME_TAG" > /dev/null 2>&1; then
-            gh release edit "$GAME_TAG" \
+            gh release edit "$GAME_TAG" --draft=false --prerelease=false \
               --title "Horizon game $VERSION for macOS 10.15.7 (Intel)" --notes-file game-notes.md
           else
             gh release create "$GAME_TAG" --target "$GITHUB_SHA" --latest=false \
+              --draft=false --prerelease=false \
               --title "Horizon game $VERSION for macOS 10.15.7 (Intel)" --notes-file game-notes.md
           fi
           gh release upload "$GAME_TAG" "${game_files[@]}" --clobber
@@ -226,10 +228,20 @@ jobs:
             launcher_files+=(dist/launcher/SHA256SUMS.sig)
           fi
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release edit "$TAG" \
+            gh release edit "$TAG" --draft=false --prerelease=false \
               --title "Horizon Offline Launcher $VERSION for macOS 10.15.7 (Intel)" --notes-file launcher-notes.md
           else
             gh release create "$TAG" --target "$GITHUB_SHA" --latest \
+              --draft=false --prerelease=false \
               --title "Horizon Offline Launcher $VERSION for macOS 10.15.7 (Intel)" --notes-file launcher-notes.md
           fi
           gh release upload "$TAG" "${launcher_files[@]}" --clobber
+
+          # Checked, not assumed: install.sh and the launcher's own update check ask for
+          # releases/latest, which skips drafts and prereleases. A run whose launcher release is
+          # not the one Latest points at fails here instead of shipping silently.
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$latest" == "$TAG" ]] || {
+            echo "::error::releases/latest is $latest, not $TAG: the launcher release is not GitHub's latest"
+            exit 1
+          }
