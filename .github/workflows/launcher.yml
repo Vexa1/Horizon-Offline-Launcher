@@ -230,6 +230,29 @@ jobs:
           Prepare needs Java 25: install Liberica JDK 25 (BellSoft builds it for macOS 10.12 and later) before pressing Prepare. The launcher installs the matching game build from this repository by itself.
           EOF
 
+          # What changed and why, from the commits since the last launcher release (through the
+          # compare API, so the checkout stays shallow); a first release describes itself.
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '[.[] | select(.tagName | startswith("launcher@"))][0].tagName // empty')
+          if [[ "$previous" == "$TAG" ]]; then
+            # A re-run, whose release already exists: compare with the one before it.
+            previous=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq '[.[] | select(.tagName | startswith("launcher@"))][1].tagName // empty')
+          fi
+          if [[ -n "$previous" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/compare/${previous}...${GITHUB_SHA}" \
+              --jq '.commits[].commit.message | split("\n")[0] | "- " + .' > changes.md
+          else
+            printf '%s\n' \
+              '- The first release from this fork: Intel macOS 10.15.7 builds of the launcher, the' \
+              '  game client and the preparer, gated by the Catalina checks (Mach-O minimum, linked' \
+              '  frameworks, CPU baseline).' > changes.md
+          fi
+          for notes in game-notes.md launcher-notes.md; do
+            printf '\n## What changed\n\n' >> "$notes"
+            cat changes.md >> "$notes"
+          done
+
           game_files=(dist/game/horizon-macos-x64.zip dist/game/SHA256SUMS)
           if [[ -f dist/game/SHA256SUMS.sig ]]; then
             game_files+=(dist/game/SHA256SUMS.sig)
