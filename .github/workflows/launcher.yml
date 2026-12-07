@@ -290,3 +290,12 @@ jobs:
             echo "::error::releases/latest is $latest, not $TAG: the launcher release is not GitHub's latest"
             exit 1
           }
+
+          # The assets themselves, not just the release: a .dmg that never uploaded is not a
+          # release, and this is the only place that notices.
+          for asset in horizon-launcher-macos-x64.zip horizon-launcher-macos-x64.dmg install.sh SHA256SUMS; do
+            gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx -- "$asset" \
+              || { echo "::error::$TAG has no $asset"; exit 1; }
+          done
+          gh release view "$GAME_TAG" --json assets --jq '.assets[].name' | grep -qx -- horizon-macos-x64.zip \
+            || { echo "::error::$GAME_TAG has no horizon-macos-x64.zip"; exit 1; }
