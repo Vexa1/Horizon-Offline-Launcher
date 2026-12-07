@@ -58,6 +58,15 @@ builds ad hoc and the Gatekeeper flow below applies; the Developer ID steps need
 
 The release checksums are separate from the app's signature: without a `RELEASE_SIGNING_KEY`
 secret the releases carry `SHA256SUMS` alone, which the launcher checks every download against.
+To sign them, from the repository root:
+
+```sh
+cargo run --locked -p horizon-release-sign -- keygen --public-out key.pub \
+  | gh secret set RELEASE_SIGNING_KEY --repo Vexa1/Horizon-Offline-Launcher
+```
+
+Put `key.pub`'s line in `crates/horizon-release-sign/release-keys.txt`, delete the file, and the
+workflow signs every release with `horizon-release-sign sign` (no OpenSSL needed).
 
 ### Gatekeeper with an ad hoc build
 

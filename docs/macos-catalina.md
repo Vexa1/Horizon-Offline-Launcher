@@ -156,7 +156,7 @@ hand (**Actions → launcher → Run workflow**). On `macos-15-intel` it:
 2. packages the Intel build with `packaging/macos/package.sh` into `Horizon.app`, `horizon-launcher-macos-x64.zip` (the archive launchers update themselves from) and `horizon-launcher-macos-x64.dmg`, refusing a zip that does not hold the app or a dmg that `hdiutil` will not verify;
 3. publishes `launcher@X.Y.Z` (the launcher, GitHub's latest) and `vX.Y.Z` (the game zip the launcher installs), with `SHA256SUMS` and, when the repository has a signing key, its signature.
 
-GitHub retired `macos-13` in December 2025 and keeps `macos-15-intel` until August 2027). This
+GitHub retired `macos-13` in December 2025 and keeps `macos-15-intel` until August 2027. This
 proves the binaries are *targeted* at Catalina and that the code links without newer
 frameworks; it cannot prove a GPU path on a real Catalina Mac.
 

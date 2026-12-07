@@ -327,43 +327,15 @@ macOS runs a downloaded app from until it is moved to Applications), or on Windo
 folder, as a program opened inside a `.zip` does. `horizon-launcher update` replaces it at once. Development builds and
 `HORIZON_LAUNCHER_NO_SELF_UPDATE=1` never replace themselves.
 
-On Linux the release also comes as an AppImage, `horizon-launcher-linux-x86_64.AppImage`: one file
-to download, make executable and run, with no installation and no `libfuse2` (its runtime mounts
-the image where FUSE 2 is there and unpacks it where it is not). It is the same binary as the
-`.tar.gz`, with the libraries GPUI needs beside it; glibc, the graphics drivers and the session's
-D-Bus stay the machine's, so it needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and
-newer). A launcher running from one replaces the AppImage itself when it updates
-(`$APPIMAGE`), and the menu entry it writes starts the AppImage rather than the copy inside the
-image, which is gone when the launcher exits.
+This fork is built for Intel Macs on macOS 10.15.7 (Catalina) and newer only: there is no Linux,
+Windows or Apple Silicon build here, and no AppImage, `.tar.gz` or `Setup.exe`.
 
-On Linux a release build that starts writes its applications-menu entry only when there is
-none, or when the program the entry starts (its `TryExec`, else its `Exec`) no longer exists.
-An entry pointing at another launcher that works is left alone, so a test or development build
-never takes it over. Turning the Settings switch on, or `horizon-launcher desktop-entry`,
-points the entry at this launcher whatever is there.
-
-Linux packagers can set `HORIZON_LAUNCHER_DESKTOP_EXEC` to a wrapper's absolute path.
-Menu entries the launcher writes then start that wrapper, which can
-set `HORIZON_LAUNCHER_NO_SELF_UPDATE=1` to keep launcher updates with the package manager.
-
-Launcher releases are tags: `launcher@X.Y.Z` runs the `launcher` workflow, which builds Linux, macOS
-and Windows and publishes `horizon-launcher-linux-x86_64.tar.gz`, `horizon-launcher-macos-arm64.zip`,
-`horizon-launcher-macos-x64.zip`, `horizon-launcher-windows-x64.zip` (what launchers update themselves
-from), the macOS installers `horizon-launcher-macos-arm64.dmg` and `horizon-launcher-macos-x64.dmg`
-(each holding `Horizon.app`; the x64 ones run on Intel Macs, Catalina included) and the Windows installer
-`Horizon-Offline-Launcher-Setup.exe` (`packaging/windows/setup.iss`), signed and marked latest. The version is built in from the tag
-(`HORIZON_LAUNCHER_VERSION`); `Cargo.toml`'s version is only what local builds report.
-
-Windows also publishes `horizon-launcher-setup.exe` (x64) and `horizon-launcher-setup-arm64.exe`: the launcher's own
-binary under another name, which opens
-a per-user setup instead of the window (no administrator). It copies itself to
-`%LOCALAPPDATA%\Programs\Horizon Launcher\horizon-launcher.exe`, makes the Start menu shortcut (and the
-desktop one if asked) and an entry in *Apps & features*, then starts the copy. `horizon-launcher-setup.exe
-setup --quiet [--dir <folder>] [--desktop-shortcut]` does the same without a window, and
-`horizon-launcher.exe uninstall` (or `... uninstall --quiet [--remove-data]`) takes it all away again: the
-shortcuts, the registry entries and the install folder. The game's folders are never touched, and the
-launcher's data folder only with `--remove-data`. An installed launcher keeps updating itself, so the
-uninstaller at that path is always the newest one.
+Launcher releases are tags: pushing to `main` (or running the `launcher` workflow by hand) builds
+one and publishes `horizon-launcher-macos-x64.zip` (what launchers update themselves from),
+`horizon-launcher-macos-x64.dmg` (holding `Horizon.app`) and `install.sh`, marked latest. The same
+run publishes the game release `vX.Y.Z` with `horizon-macos-x64.zip`, which the launcher installs
+by itself. The version is `launcher/Cargo.toml`'s; bump it to publish a new one, and the workflow
+makes the tags itself.
 
 ## Command line
 

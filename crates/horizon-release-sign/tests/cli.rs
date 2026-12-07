@@ -1,4 +1,4 @@
-//! The release steps as release.yml runs them: `sums`, tools/ci/sign_release.sh (OpenSSL), `verify`.
+//! The release steps: `sign` (launcher.yml), tools/ci/sign_release.sh (OpenSSL, release.yml), `verify`.
 use horizon_release_sign::{SIGNATURE, SIGNATURE_V2, SUMS, SigningKey, trusted_keys};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -77,6 +77,57 @@ fn sign_script_for(tag: &str, dir: &Path, env: &[(&str, &str)]) -> Output {
         cmd.env(k, v);
     }
     cmd.output().unwrap()
+}
+
+#[test]
+fn the_cli_signs_a_folder_the_launcher_checks() {
+    let dir = folder("cli-sign");
+    std::fs::remove_file(dir.join(SUMS)).unwrap(); // `sign` writes its own
+    let (key, secret) = SigningKey::generate().unwrap();
+    let sign = |next: Option<&str>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_horizon-release-sign"));
+        cmd.args(["sign", "--tag", TAG])
+            .arg(dir.join("horizon-linux-x86_64.tar.gz"))
+            .arg(dir.join("horizon-windows-x64.zip"))
+            .env("RELEASE_SIGNING_KEY", &secret);
+        match next {
+            Some(next) => cmd.env("RELEASE_SIGNING_KEY_NEXT", next),
+            None => cmd.env_remove("RELEASE_SIGNING_KEY_NEXT"),
+        };
+        cmd.output().unwrap()
+    };
+    let out = sign(None);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        verify(&dir, &["--key", &key.public_base64()])
+            .status
+            .success()
+    );
+    // A second key adds a second line, and each signature checks alone (a rotation).
+    let (other, other_secret) = SigningKey::generate().unwrap();
+    let out = sign(Some(&other_secret));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines = std::fs::read_to_string(dir.join(SIGNATURE)).unwrap();
+    assert_eq!(lines.lines().count(), 2);
+    assert!(
+        verify(&dir, &["--key", &key.public_base64()])
+            .status
+            .success()
+    );
+    assert!(
+        verify(&dir, &["--key", &other.public_base64()])
+            .status
+            .success()
+    );
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

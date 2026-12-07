@@ -1143,7 +1143,10 @@ mod tests {
         let serving = |_: &str| -> Result<Vec<u8>, String> { Ok(sums.clone().into_bytes()) };
         let release = json!({
             "tag_name": "v2099.01.01",
-            "assets": [{ "name": asset, "browser_download_url": "https://example.invalid/asset" }],
+            "assets": [
+                { "name": asset, "browser_download_url": "https://example.invalid/asset" },
+                { "name": horizon_release_sign::SUMS, "browser_download_url": "https://example.invalid/SHA256SUMS" },
+            ],
         });
         let keys = horizon_release_sign::trusted_keys();
         let picked = pick(&release, serving, &keys);

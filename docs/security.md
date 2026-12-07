@@ -46,6 +46,12 @@ and some are waiting for Ludovic:
 
 ## What stops it now
 
+> **This fork.** `crates/horizon-release-sign/release-keys.txt` lists no key, so a release that
+> carries `SHA256SUMS` alone is accepted: a corrupted download is refused, but a replaced one
+> cannot be told apart. Adding a public key there and the `RELEASE_SIGNING_KEY` secret (see
+> [packaging/macos/README.md](../packaging/macos/README.md)) makes signatures mandatory as
+> described below.
+
 - **Reports are data, never instructions.** Agents receive people's text only inside quoted blocks marked as
   untrusted, with attachments as plain links. Text that looks aimed at an AI (talking to "the AI", asking to run
   commands, asking for passwords or keys, linking to scripts, hidden characters) is marked **suspicious**, and the

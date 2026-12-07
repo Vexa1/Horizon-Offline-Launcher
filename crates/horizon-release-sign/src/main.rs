@@ -1,10 +1,11 @@
-//! horizon-release-sign: checks a release's signed checksums, and makes new keys
-//! (docs/release-flow.md, "Signed checksums"). The signing itself is tools/ci/sign_release.sh: the
-//! job that holds the private key runs only the runner's sha256sum and OpenSSL, no code from the
-//! repository.
+//! horizon-release-sign: signs a release's checksums and checks them, and makes new keys
+//! (docs/release-flow.md, "Signed checksums"). `sign` is what launcher.yml runs: it reads the
+//! private key(s) from the environment, so they never appear in an argument or a log, and needs
+//! no OpenSSL (tools/ci/sign_release.sh does the same on Linux with OpenSSL).
 //!
 //!     horizon-release-sign verify --tag v2026.10.19 [--key <base64>] [--signature <file>] [--publishing] <folder>
-//!     horizon-release-sign keygen --public-out key.pub | gh secret set RELEASE_SIGNING_KEY --env release
+//!     horizon-release-sign sign --tag v2026.10.19 <file>...   (RELEASE_SIGNING_KEY, RELEASE_SIGNING_KEY_NEXT)
+//!     horizon-release-sign keygen --public-out key.pub | gh secret set RELEASE_SIGNING_KEY --repo <owner>/<repo>
 //!
 //! `verify` checks SHA256SUMS.sig (or `--signature`, e.g. a Nightly's SHA256SUMS.v2.sig with
 //! `--tag nightly-<date>-<commit>`) and every file SHA256SUMS lists with the keys built in from
@@ -12,7 +13,9 @@
 //! may go out unsigned, or signed with a key nobody can check yet, only while release-keys.txt
 //! lists no key; once it lists one, anything launchers would refuse fails the release.
 
-use horizon_release_sign::{SIGNATURE, SUMS, Sha256, SigningKey, parse_keys, trusted_keys, verify};
+use horizon_release_sign::{
+    SIGNATURE, SUMS, Sha256, SigningKey, parse_keys, sums_file, trusted_keys, verify,
+};
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -21,10 +24,11 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("verify") => check_folder(&args[1..]),
+        Some("sign") => sign(&args[1..]),
         Some("keygen") => keygen(&args[1..]),
         _ => Err(
             "usage: horizon-release-sign verify --tag <tag> [--key <base64>]... [--signature <file>] \
-             [--publishing] <folder> | keygen --public-out <file>"
+             [--publishing] <folder> | sign --tag <tag> <file>... | keygen --public-out <file>"
                 .into(),
         ),
     };
@@ -125,6 +129,75 @@ fn check_folder(args: &[String]) -> Result<(), String> {
         horizon_release_sign::check(name, hex, &file_hash(&folder.join(name))?)?;
     }
     println!("{tag}: {} files match {SUMS}", listed.len());
+    Ok(())
+}
+
+/// Writes `SHA256SUMS` for `files` (all in one folder) and `SHA256SUMS.sig`: one base64 Ed25519
+/// signature per line, from the keys in `RELEASE_SIGNING_KEY` and `RELEASE_SIGNING_KEY_NEXT`.
+/// The keys stay in the environment and are never printed. tools/ci/sign_release.sh does the
+/// same with OpenSSL, which macOS ships too old to sign Ed25519.
+fn sign(args: &[String]) -> Result<(), String> {
+    let (tags, rest) = options(args, "--tag");
+    let tag = tags.into_iter().next().ok_or("--tag <tag> is needed")?;
+    let files: Vec<PathBuf> = rest.iter().map(PathBuf::from).collect();
+    if files.is_empty() {
+        return Err("sign needs the release's files".into());
+    }
+    let folder_of = |file: &Path| {
+        file.parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."))
+            .to_path_buf()
+    };
+    let folder = folder_of(&files[0]);
+    let mut keys = Vec::new();
+    for name in ["RELEASE_SIGNING_KEY", "RELEASE_SIGNING_KEY_NEXT"] {
+        if let Ok(secret) = std::env::var(name) {
+            if !secret.trim().is_empty() {
+                keys.push(SigningKey::from_base64(&secret)?);
+            }
+        }
+    }
+    if keys.is_empty() {
+        return Err(
+            "no key: set RELEASE_SIGNING_KEY (or RELEASE_SIGNING_KEY_NEXT) to the base64 \
+             PKCS#8 secret"
+                .into(),
+        );
+    }
+    let mut listed = Vec::new();
+    for file in &files {
+        if folder_of(file) != folder {
+            return Err(format!(
+                "{}: every file must be in one folder",
+                file.display()
+            ));
+        }
+        let name = file
+            .file_name()
+            .ok_or_else(|| format!("{}: not a file", file.display()))?
+            .to_string_lossy()
+            .into_owned();
+        listed.push((name, file_hash(file)?));
+    }
+    let sums = sums_file(&listed);
+    std::fs::write(folder.join(SUMS), &sums).map_err(|e| format!("{SUMS}: {e}"))?;
+    let signatures: Vec<String> = keys
+        .iter()
+        .map(|key| key.sign(&tag, sums.as_bytes()))
+        .collect();
+    // Checked here as a launcher would, with each key's public half: a signature that doesn't
+    // verify must never be published (a key of the wrong kind, a tag it wasn't made for).
+    for (key, line) in keys.iter().zip(&signatures) {
+        verify(&tag, sums.as_bytes(), line, &[key.public()])?;
+    }
+    let signatures: String = signatures.iter().map(|line| line.clone() + "\n").collect();
+    std::fs::write(folder.join(SIGNATURE), signatures).map_err(|e| format!("{SIGNATURE}: {e}"))?;
+    println!(
+        "{tag}: {} files in {SUMS}, signed with {} key(s)",
+        listed.len(),
+        keys.len()
+    );
     Ok(())
 }
 

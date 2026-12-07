@@ -39,8 +39,8 @@ This is **Horizon Offline Launcher** (`Vexa1/Horizon-Offline-Launcher`), a fork 
 - Offline skins and capes: the launcher passes `HORIZON_OFFLINE_SKIN`/`_MODEL` and
   `HORIZON_OFFLINE_CAPE` (`launcher/src/skins.rs`); the client reads them
   (`horizon-client-render/src/skins.rs`, `offline_skin`, `offline_cape`).
-- Install: `install.sh` (macOS Intel). `Horizon-Offline-Launcher-Setup.exe`, `install.ps1` and
-  `build.ps1` are left from the multi-platform fork; nothing builds or publishes them now.
+- Install: `install.sh` (macOS Intel). The Windows packaging (`install.ps1`, `build.ps1`,
+  `packaging/windows/`) is gone: nothing builds or publishes those platforms.
 
 Upstream's process rules below (Ludovic's attribution lines, PR labels, release batches, the parity
 harnesses) are about upstream's repository; in this fork, commits and PRs carry no agent

@@ -13,6 +13,11 @@ name: launcher
 on:
   push:
     branches: [main]
+    # A documentation change doesn't need a new build (and the same version's bytes).
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'roadmap/**'
   workflow_dispatch:
 
 permissions:
@@ -108,9 +113,12 @@ jobs:
           hdiutil verify dist/launcher/horizon-launcher-macos-x64.dmg > /dev/null
           cp install.sh dist/launcher/
 
-      # The build the launcher installs for Play and Prepare (backend.rs: horizon-macos-x64.zip).
+      # The build the launcher installs for Play and Prepare (backend.rs: horizon-macos-x64.zip),
+      # in the layout `cargo xtask package` writes (xtask/src/main.rs, ARCHIVED and the exporters).
       # It carries the client, the preparer binary, and what preparing needs at run time: the pins,
-      # the preparer's sources and the vanilla exporters' sources.
+      # the preparer's sources and the vanilla exporters' sources. `tools/` is not needed: the
+      # Python preparer is only the fallback for a build with no horizon-prepare, and this one has
+      # it. Keep the two layouts in step.
       - name: The game build the launcher installs
         run: |
           mkdir -p dist/game/horizon-macos-x64
@@ -119,7 +127,6 @@ jobs:
           mkdir -p dist/game/horizon-macos-x64/crates dist/game/horizon-macos-x64/mods/horizon/src/test
           cp -R crates/horizon-prepare dist/game/horizon-macos-x64/crates/
           cp -R mods/horizon/src/test/java dist/game/horizon-macos-x64/mods/horizon/src/test/
-          cp -R tools dist/game/horizon-macos-x64/
           (cd dist/game && zip -qry horizon-macos-x64.zip horizon-macos-x64)
           for file in horizon-client horizon-prepare research-lock.json crates/horizon-prepare/src/lib.rs; do
             unzip -l dist/game/horizon-macos-x64.zip | grep -q "horizon-macos-x64/$file" \
@@ -129,24 +136,40 @@ jobs:
       # Signed when this fork has a key: the RELEASE_SIGNING_KEY secret (its public half in
       # crates/horizon-release-sign/release-keys.txt). Without one the releases carry SHA256SUMS
       # alone, which the launcher checks a download against, so the release never fails for a
-      # missing secret.
+      # missing secret. A listed key without the secret is an error: launchers would refuse it.
       - name: Checksums, signed when the repository has a key
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
           set -euo pipefail
+          keys=crates/horizon-release-sign/release-keys.txt
+          listed=no
+          if grep -qv '^[[:space:]]*\(#\|$\)' "$keys"; then listed=yes; fi
+          if [[ "$listed" == yes && -z "${RELEASE_SIGNING_KEY:-}" ]]; then
+            echo "::error::$keys lists a public key, so every release must be signed, but the RELEASE_SIGNING_KEY secret is empty. Add it under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
           if [[ -n "${RELEASE_SIGNING_KEY:-}" ]]; then
-            bash tools/ci/sign_release.sh "$TAG" \
+            # In Rust, not tools/ci/sign_release.sh: macOS has no GNU base64, and its openssl is
+            # LibreSSL, which can't sign Ed25519. The key stays in the environment.
+            cargo run --locked --quiet -p horizon-release-sign -- sign --tag "$TAG" \
               dist/launcher/horizon-launcher-macos-x64.zip \
               dist/launcher/horizon-launcher-macos-x64.dmg \
               dist/launcher/install.sh
-            bash tools/ci/sign_release.sh "$GAME_TAG" dist/game/horizon-macos-x64.zip
-            cargo run --locked --quiet -p horizon-release-sign -- verify --tag "$TAG" dist/launcher
-            cargo run --locked --quiet -p horizon-release-sign -- verify --tag "$GAME_TAG" dist/game
+            cargo run --locked --quiet -p horizon-release-sign -- sign --tag "$GAME_TAG" dist/game/horizon-macos-x64.zip
+            if [[ "$listed" == yes ]]; then
+              # The listed key must be the one that signed: launchers check against it.
+              cargo run --locked --quiet -p horizon-release-sign -- verify --tag "$TAG" dist/launcher
+              cargo run --locked --quiet -p horizon-release-sign -- verify --tag "$GAME_TAG" dist/game
+            else
+              echo "::warning::$keys lists no key, so launchers can't check these signatures yet: add the public key to it."
+            fi
           else
             echo "::notice::RELEASE_SIGNING_KEY is not set: the releases carry SHA256SUMS only."
             (cd dist/launcher && shasum -a 256 horizon-launcher-macos-x64.zip horizon-launcher-macos-x64.dmg install.sh > SHA256SUMS)
             (cd dist/game && shasum -a 256 horizon-macos-x64.zip > SHA256SUMS)
+            cargo run --locked --quiet -p horizon-release-sign -- verify --publishing --tag "$TAG" dist/launcher
+            cargo run --locked --quiet -p horizon-release-sign -- verify --publishing --tag "$GAME_TAG" dist/game
           fi
 
       # The game first, then the launcher as GitHub's latest: install.sh and the launcher's own

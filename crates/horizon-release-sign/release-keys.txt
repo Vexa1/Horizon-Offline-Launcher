@@ -1,9 +1,12 @@
 # The public keys Horizon Offline Launcher's releases are signed with (docs/security.md, "Signed
-# updates"): one base64 Ed25519 key per line. The launcher and horizon-server build these in and
-# refuse a download no key here signed.
+# updates"): one base64 Ed25519 key per line. With a key listed, the launcher and horizon-server
+# build these in and refuse a download no key here signed.
 #
 # This fork publishes unsigned releases, so it lists no key: its launcher checks a download
 # against the release's SHA256SUMS (a corrupted file is refused; a replaced one cannot be told
-# apart). To sign instead, make a key (`horizon-release-sign keygen`, or tools/ci/new_release_key.sh),
-# add its public half here, set its private half as the repository secret RELEASE_SIGNING_KEY, and
-# .github/workflows/launcher.yml signs every release. A key here makes the signature mandatory.
+# apart). To sign instead, from the repository root:
+#   cargo run --locked -p horizon-release-sign -- keygen --public-out key.pub \
+#     | gh secret set RELEASE_SIGNING_KEY --repo Vexa1/Horizon-Offline-Launcher
+# Add the base64 line key.pub holds below, delete the file, and .github/workflows/launcher.yml
+# signs every release (`horizon-release-sign sign`, no OpenSSL needed). A key here makes the
+# signature mandatory.

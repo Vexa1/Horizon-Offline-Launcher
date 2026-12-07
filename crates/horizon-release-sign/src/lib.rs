@@ -1,12 +1,13 @@
 //! Signed release checksums (docs/security.md, "Signed updates").
 //!
-//! Every release carries `SHA256SUMS` (`sha256sum`'s format, `<hex>  <file>` per line) and
+//! Every signed release carries `SHA256SUMS` (`sha256sum`'s format, `<hex>  <file>` per line) and
 //! `SHA256SUMS.sig`: one base64 Ed25519 signature per line, each over `horizon release <tag>\n`
 //! followed by SHA256SUMS's bytes, so a signed list can't be passed off under another tag.
-//! release.yml and launcher.yml sign with the key(s) in the `release` environment's secrets
-//! (tools/ci/sign_release.sh, OpenSSL only); the launcher and `horizon-server update` check a
-//! download against the public keys built in from `release-keys.txt` before installing it, and
-//! refuse it otherwise.
+//! launcher.yml signs with the repository's `RELEASE_SIGNING_KEY` secret
+//! (`horizon-release-sign sign`, or tools/ci/sign_release.sh on Linux) when one is set; the launcher and
+//! `horizon-server update` check a download against the public keys built in from
+//! `release-keys.txt`, and refuse it unless one signed it. A build with no key listed (this
+//! fork's default) accepts `SHA256SUMS` alone: a corrupted download is still refused.
 //!
 //! Releases published before signing began carry no SHA256SUMS. Their archives' SHA-256s are
 //! pinned in `legacy-releases.txt` (taken from GitHub when signing began, by
