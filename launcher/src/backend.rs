@@ -3015,10 +3015,18 @@ fn with_settings(text: &str, settings: &[(&str, &str)]) -> String {
 /// time Play is pressed.
 pub fn apply_low_settings(home: &Path) -> std::io::Result<PathBuf> {
     let path = home.join("options.txt");
-    // A missing file is an empty one; any other read error is the player's to
-    // see, not a reason to replace a file the launcher could not read.
+    // A missing file is an empty one; a file the launcher cannot read as text
+    // is left alone rather than replaced with what little it could decode.
     let text = match fs::read(&path) {
-        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(e) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("{} is not UTF-8: {e}", path.display()),
+                ))
+            }
+        },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e),
     };
@@ -3053,11 +3061,6 @@ pub fn apply_low_settings_for(cmd: &Command) -> std::io::Result<PathBuf> {
 pub fn client_command(tag: &str) -> Command {
     let home = game_home();
     let _ = fs::create_dir_all(&home);
-    // Play, a world, a server and the command line all go through here: every start runs at
-    // these settings, whatever the game saved last time.
-    if let Err(e) = apply_low_settings(&home) {
-        eprintln!("Could not write the low settings to {}: {e}", home.display());
-    }
     let mut cmd = Command::new(client_program(tag));
     #[cfg(windows)]
     crate::windows_runtime::mark(&mut cmd, &version_dir(tag));
@@ -3338,6 +3341,9 @@ pub fn client_as(tag: &str, who: Option<&account::Player>) -> Result<Command, St
         eprintln!("{e}");
     }
     append_game_args(&mut cmd);
+    if let Err(e) = apply_low_settings_for(&cmd) {
+        eprintln!("Could not write the low settings: {e}");
+    }
     Ok(cmd)
 }
 
