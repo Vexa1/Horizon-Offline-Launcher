@@ -106,8 +106,8 @@ GitHub Actions does the whole release on `macos-15-intel` with `MACOSX_DEPLOYMEN
 whenever `main` is pushed, or by hand (Actions → launcher → Run workflow). One job builds the
 launcher and the game, checks all three binaries for macOS 10.15.7, and publishes two releases:
 
-- `launcher@1.5.1` — the launcher: `Horizon.app` in `horizon-launcher-macos-x64.dmg` (to install from) and in `horizon-launcher-macos-x64.zip` (what it updates itself from), plus `install.sh`. It is the repository's latest release.
-- `v1.5.1` — the game: `horizon-macos-x64.zip` with `horizon-client` and `horizon-prepare`, which the launcher installs by itself.
+- `launcher@1.5.2` — the launcher: `Horizon.app` in `horizon-launcher-macos-x64.dmg` (to install from) and in `horizon-launcher-macos-x64.zip` (what it updates itself from), plus `install.sh`. It is the repository's latest release.
+- `v1.5.2` — the game: `horizon-macos-x64.zip` with `horizon-client` and `horizon-prepare`, which the launcher installs by itself.
 
 The version is `launcher/Cargo.toml`'s; bump it to publish a new one. The workflow makes its tags
 and releases with its own token, so nothing has to be pushed by hand. The releases carry
@@ -230,8 +230,8 @@ GitHub Actions делает весь релиз на `macos-15-intel` с `MACOSX
 пуше в `main` или вручную (Actions → launcher → Run workflow). Одна задача собирает лаунчер и игру,
 проверяет все три бинарника на macOS 10.15.7 и публикует два релиза:
 
-- `launcher@1.5.1` — лаунчер: `Horizon.app` в `horizon-launcher-macos-x64.dmg` (для установки) и в `horizon-launcher-macos-x64.zip` (для самообновления), плюс `install.sh`. Это последний релиз репозитория.
-- `v1.5.1` — игра: `horizon-macos-x64.zip` с `horizon-client` и `horizon-prepare`, который лаунчер устанавливает сам.
+- `launcher@1.5.2` — лаунчер: `Horizon.app` в `horizon-launcher-macos-x64.dmg` (для установки) и в `horizon-launcher-macos-x64.zip` (для самообновления), плюс `install.sh`. Это последний релиз репозитория.
+- `v1.5.2` — игра: `horizon-macos-x64.zip` с `horizon-client` и `horizon-prepare`, который лаунчер устанавливает сам.
 
 Версия берётся из `launcher/Cargo.toml`; чтобы выпустить новую, поднимите её. Теги и релизы workflow
 создаёт своим токеном, вручную ничего пушить не нужно. В релизах есть `SHA256SUMS`, с которым лаунчер
