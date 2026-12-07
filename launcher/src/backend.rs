@@ -3015,12 +3015,39 @@ fn with_settings(text: &str, settings: &[(&str, &str)]) -> String {
 /// time Play is pressed.
 pub fn apply_low_settings(home: &Path) -> std::io::Result<PathBuf> {
     let path = home.join("options.txt");
-    let text = fs::read_to_string(&path).unwrap_or_default();
+    // A missing file is an empty one; any other read error is the player's to
+    // see, not a reason to replace a file the launcher could not read.
+    let text = match fs::read(&path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
     let updated = with_settings(&text, &LOW_SETTINGS);
     if updated != text {
-        fs::write(&path, updated)?;
+        // Written beside it and renamed: a start that dies while writing never
+        // leaves the game half a file.
+        let temporary = path.with_extension("txt.tmp");
+        fs::write(&temporary, updated)?;
+        fs::rename(&temporary, &path)?;
     }
     Ok(path)
+}
+
+/// [`apply_low_settings`] for the home the finished `cmd` will run the game in:
+/// instances and packs redirect `HORIZON_HOME` and the working directory after
+/// the command is built, so this reads them off the command itself.
+pub fn apply_low_settings_for(cmd: &Command) -> std::io::Result<PathBuf> {
+    let home = cmd
+        .get_envs()
+        .find_map(|(key, value)| {
+            (key == std::ffi::OsStr::new("HORIZON_HOME"))
+                .then_some(value)
+                .flatten()
+                .map(PathBuf::from)
+        })
+        .or_else(|| cmd.get_current_dir().map(Path::to_path_buf))
+        .unwrap_or_else(game_home);
+    apply_low_settings(&home)
 }
 
 pub fn client_command(tag: &str) -> Command {
@@ -4406,6 +4433,13 @@ pub fn prepare_command(cmd: Command) -> Result<(Command, Option<RuntimeGuard>), 
 }
 
 pub fn spawn(job: Job, cmd: Command, tx: Sender<Msg>) -> Result<Running, String> {
+    // The window redirects the client into an instance's or a pack's home after
+    // `client_command` wrote them: this is the home it will really run in.
+    if let Job::Client = job {
+        if let Err(e) = apply_low_settings_for(&cmd) {
+            eprintln!("Could not write the low settings: {e}");
+        }
+    }
     let (mut cmd, runtime) = prepare_command(cmd)?;
     crate::process::hide_console(&mut cmd);
     let mut child = cmd

@@ -1,6 +1,6 @@
 //! [`super::LOW_SETTINGS`]: the game's own option keys, set to the values this Mac plays at,
 //! and the rest of `options.txt` left alone.
-use super::{LOW_SETTINGS, apply_low_settings, with_settings};
+use super::{LOW_SETTINGS, apply_low_settings, apply_low_settings_for, with_settings};
 use std::fs;
 
 /// Every key set has a line of its own; the file's other settings keep their place and value,
@@ -71,6 +71,34 @@ fn the_settings_are_the_games_own_names_and_minimums() {
             "{key} twice"
         );
     }
+}
+
+/// The settings land in the home the finished command runs in: an instance or a pack
+/// redirects `HORIZON_HOME`, and that is where the game reads `options.txt`.
+#[test]
+fn the_settings_follow_the_commands_home() {
+    let home = std::env::temp_dir().join(format!(
+        "horizon-low-settings-command-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let elsewhere = home.with_extension("elsewhere");
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&elsewhere).unwrap();
+    let mut cmd = std::process::Command::new("unused");
+    cmd.env("HORIZON_HOME", &home).current_dir(&elsewhere);
+    let path = apply_low_settings_for(&cmd).unwrap();
+    assert_eq!(path, home.join("options.txt"));
+    assert!(fs::read_to_string(&path).unwrap().contains("renderDistance:2\n"));
+    // Without the variable, the working directory is the game's home.
+    let mut cmd = std::process::Command::new("unused");
+    cmd.current_dir(&elsewhere);
+    let path = apply_low_settings_for(&cmd).unwrap();
+    assert_eq!(path, elsewhere.join("options.txt"));
+    assert!(fs::read_to_string(&path).unwrap().contains("graphicsPreset:fast\n"));
+    fs::remove_dir_all(&home).unwrap();
+    fs::remove_dir_all(&elsewhere).unwrap();
 }
 
 /// The launcher writes `options.txt` in the game home it runs the game in.

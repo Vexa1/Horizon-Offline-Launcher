@@ -1530,6 +1530,7 @@ fn execute(command: Cmd, as_json: bool) -> Result<(), String> {
             let mut cmd =
                 backend::client_as(&instance.resolve_version(version.as_deref())?, who.as_ref())?;
             instances::apply(&mut cmd, &instance)?;
+            let _ = backend::apply_low_settings_for(&cmd);
             if let Some(code) = join {
                 backend::join_friend(&mut cmd, &code)?;
             }
@@ -3708,6 +3709,7 @@ fn modpack(action: ModpackCmd, as_json: bool) -> Result<(), String> {
         ModpackCmd::Play { pack, version } => {
             let mut cmd = backend::client(&backend::resolve_version(version.as_deref())?)?;
             modpacks::apply_profile(&mut cmd, &work(&pack)?)?;
+            let _ = backend::apply_low_settings_for(&cmd);
             attached(cmd)?
         }
         ModpackCmd::Remove { pack } => modpacks::remove(&work(&pack)?)?,
