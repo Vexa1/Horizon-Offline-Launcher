@@ -280,9 +280,7 @@ fn digest_in(
         .into_iter()
         .find(|(n, _)| n == asset)
         .map(|(_, hex)| hex)
-        .ok_or_else(|| {
-            format!("{asset} is not in {name}'s checksums, so it was not installed.")
-        })
+        .ok_or_else(|| format!("{asset} is not in {name}'s checksums, so it was not installed."))
 }
 
 /// The pinned SHA-256 of `asset` in a release from before signing (legacy-releases.txt). Callers
@@ -345,8 +343,8 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hash.hex()
 }
 
-/// A private signing key: `keygen` makes them, and tests sign with them (releases are signed by
-/// OpenSSL in tools/ci/sign_release.sh, from the same PKCS#8 document).
+/// A private signing key: `keygen` makes them, `sign` (or OpenSSL in tools/ci/sign_release.sh)
+/// signs with them, and tests do too, from the same PKCS#8 document.
 pub struct SigningKey(Ed25519KeyPair);
 
 impl SigningKey {
@@ -597,13 +595,9 @@ mod tests {
     /// checked against the list, and the file has to be in it.
     #[test]
     fn a_build_without_a_key_checks_unsigned_checksums() {
-        let sums = sums_file(&[(
-            "horizon-macos-x64.zip".into(),
-            sha256_hex(b"game"),
-        )]);
-        let digest = |asset: &str, sums: Option<&[u8]>| {
-            signed_digest("v2099.01.01", asset, sums, None, &[])
-        };
+        let sums = sums_file(&[("horizon-macos-x64.zip".into(), sha256_hex(b"game"))]);
+        let digest =
+            |asset: &str, sums: Option<&[u8]>| signed_digest("v2099.01.01", asset, sums, None, &[]);
         assert_eq!(
             digest("horizon-macos-x64.zip", Some(sums.as_bytes())),
             Ok(sha256_hex(b"game"))
@@ -613,14 +607,16 @@ mod tests {
         assert!(digest("horizon-macos-x64.zip", None).is_err());
         // A key makes the signature mandatory: the same unsigned release is refused.
         let (key, _) = SigningKey::generate().unwrap();
-        assert!(signed_digest(
-            "v2099.01.01",
-            "horizon-macos-x64.zip",
-            Some(sums.as_bytes()),
-            None,
-            &[key.public()]
-        )
-        .is_err());
+        assert!(
+            signed_digest(
+                "v2099.01.01",
+                "horizon-macos-x64.zip",
+                Some(sums.as_bytes()),
+                None,
+                &[key.public()]
+            )
+            .is_err()
+        );
     }
 
     #[test]

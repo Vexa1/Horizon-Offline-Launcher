@@ -120,8 +120,8 @@ fn check_folder(args: &[String]) -> Result<(), String> {
         Ok(_) => return Err("no key to check the signature with".into()),
         Err(_) => {
             return Err(format!(
-                "{tag} has no {signature_file}: launchers would refuse it (is the release environment's \
-                 RELEASE_SIGNING_KEY set?)"
+                "{tag} has no {signature_file}: launchers would refuse it (is the repository's \
+                 RELEASE_SIGNING_KEY secret set?)"
             ));
         }
     };

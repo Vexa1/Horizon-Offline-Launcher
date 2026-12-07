@@ -9,6 +9,10 @@ for what differs. Built with
 [GPUI](https://www.gpui.rs) that draws unchanged views from the last frame; it has its own Cargo
 workspace and is not part of the game's builds.
 
+> This fork builds and releases for Intel Macs on macOS 10.15.7 (Catalina) and newer only. Notes
+> below about Windows, Linux and Apple Silicon describe the launcher's code, which this fork
+> neither builds nor publishes.
+
 ![Play](docs/play.png)
 
 The opening, then Play ([clip](docs/opening.webm)):
@@ -256,16 +260,12 @@ page `servers.json` (the list), `servers/<name>/` (the servers created there) an
   A changed choice reinstalls the selected version when automatic updates are on, and the game
   won't launch an installed build that conflicts with a manual choice. `horizon-launcher settings
   game-architecture auto|x64|arm64`.
-- **Updates**: Horizon ships only the Nightly (since 2026-10-28, docs/release-flow.md). The
-  launcher installs the current one (the `nightly` pre-release, checksums signed for the Nightly
-  channel) as `nightly-<date>-<commit>` and selects it when the player was on a Nightly, on the
-  newest release or on nothing; a version picked by hand or pinned by an instance stays, and so
-  does an imported build. Older
-  Nightlies are removed once nothing plays them. Worlds are never touched: they live in the game's
-  folder, not in a version's. The last week's Nightlies (`nightly-<date>`), the `vX.Y.Z`
-  releases and the old Alpha pre-releases stay on the Versions page to install by hand, never as
-  an update. The "Nightly builds" setting and its `nightly` key are gone (an old key is ignored);
-  its "Nightly" instance stays and keeps following the Nightly. The `update_channel` and
+- **Updates**: the launcher updates itself from this repository's `launcher@X.Y.Z` releases, and
+  installs game builds from its `vX.Y.Z` releases; there is no Nightly channel in this fork. The
+  newest game version the launcher has not installed yet is offered when you press Play, and every
+  version on the Versions page installs by hand. A version picked by hand or pinned by an instance
+  stays, and so does an imported build; older versions are removed once nothing plays them. Worlds
+  are never touched: they live in the game's folder, not in a version's. The `update_channel` and
   `beta_builds` keys older launchers wrote are ignored and dropped on the next save.
 - **Game arguments**: extra arguments added to the game's command line (for example
   `--server-thread`), one line where quotes group a word with spaces. They are appended after the
@@ -521,13 +521,10 @@ On Windows, `cargo test --bin horizon-launcher desktop_list_renders_the_viewport
 
     cargo build --release
 
-On NixOS, `nix-shell` in this folder provides the libraries GPUI links to (Wayland, X11,
-xkbcommon, Vulkan, fontconfig) and the ALSA and libudev files a native mod build looks up, so
-start the launcher from that shell to build native mods as well (#5248). macOS needs Xcode's
-command line tools. The `launcher`
-workflow builds all three platforms on every push to the `launcher` branch (or a
-`launcher-*` one), then installs the latest Horizon into a temporary folder and checks that the
-client starts (`--help`) and that the binaries import only system libraries (Windows).
+macOS needs Xcode's command line tools (the launcher's Metal shaders need `xcrun metal`). The
+`launcher` workflow builds this fork for Intel Macs with `MACOSX_DEPLOYMENT_TARGET=10.15` on every
+push to `main` (or by hand), checks that the launcher, the client and the preparer load on
+10.15.7, and publishes the .dmg, the update zip and the game build.
 
     cargo test --lib    # tag separation, version order, update selection, notes as text,
                         # the auto-install default, the links fallback

@@ -42,21 +42,15 @@ fn verify(dir: &Path, extra: &[&str]) -> Output {
     tool(&args, &[dir])
 }
 
-/// An OpenSSL 3 (the runner's), or None on a machine without one (macOS ships LibreSSL).
+/// The Linux runner's OpenSSL 3, or None. Only that runner runs tools/ci/sign_release.sh: macOS
+/// ships LibreSSL and no GNU base64, so its releases are signed by `horizon-release-sign sign`
+/// and the tests below skip there.
 fn openssl() -> Option<String> {
-    [
-        "openssl",
-        "/opt/homebrew/opt/openssl@3/bin/openssl",
-        "/usr/local/opt/openssl@3/bin/openssl",
-    ]
-    .into_iter()
-    .find(|o| {
-        Command::new(o)
-            .arg("version")
-            .output()
-            .is_ok_and(|v| v.stdout.starts_with(b"OpenSSL 3"))
-    })
-    .map(String::from)
+    Command::new("openssl")
+        .arg("version")
+        .output()
+        .is_ok_and(|v| v.stdout.starts_with(b"OpenSSL 3"))
+        .then(|| "openssl".to_string())
 }
 
 fn sign_script(dir: &Path, env: &[(&str, &str)]) -> Output {
@@ -161,9 +155,10 @@ fn unsigned_releases_go_out_only_until_a_key_is_listed() {
 
 #[test]
 fn the_openssl_script_signs_what_the_launcher_checks() {
-    // The script runs on Linux runners only (the `sign` jobs of launcher.yml and nightly-build.yml).
-    // On Windows, Command finds System32's bash (WSL's) before the one on PATH.
-    if cfg!(windows) || openssl().is_none() {
+    // The script runs on Linux runners only (nightly-build.yml's). launcher.yml signs with `sign`.
+    // On Windows, Command finds System32's bash (WSL's) before the one on PATH; on macOS the
+    // script's base64 and openssl are not the GNU ones it needs.
+    if cfg!(windows) || cfg!(target_os = "macos") || openssl().is_none() {
         eprintln!("skipped: tools/ci/sign_release.sh is tested on Linux (bash, OpenSSL 3)");
         return;
     }
@@ -240,7 +235,7 @@ fn keygen_writes_the_secret_to_a_pipe_and_the_public_key_to_a_file() {
 
 #[test]
 fn a_nightly_is_signed_for_its_channel_and_for_its_version() {
-    if cfg!(windows) || openssl().is_none() {
+    if cfg!(windows) || cfg!(target_os = "macos") || openssl().is_none() {
         eprintln!("skipped: tools/ci/sign_release.sh is tested on Linux (bash, OpenSSL 3)");
         return;
     }
