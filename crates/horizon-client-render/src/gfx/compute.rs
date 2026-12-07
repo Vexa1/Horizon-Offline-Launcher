@@ -75,19 +75,22 @@ pub fn skip_logged(label: &'static str, fallback: &str) -> bool {
 /// The labels skipped this run, in the order they were first skipped, for the
 /// render paths line.
 pub fn skipped() -> Vec<&'static str> {
-    static SKIPPED: OnceLock<Mutex<Vec<&'static str>>> = OnceLock::new();
-    SKIPPED
-        .get_or_init(Default::default)
+    skipped_list()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone()
 }
 
+/// The one list behind [`skipped`] and [`note_skipped`]: two statics would leave
+/// [`skipped`] always empty, and the paths line with no paths to name.
+fn skipped_list() -> &'static Mutex<Vec<&'static str>> {
+    static SKIPPED: OnceLock<Mutex<Vec<&'static str>>> = OnceLock::new();
+    SKIPPED.get_or_init(Default::default)
+}
+
 /// Remembers a label as skipped for [`skipped`], returning whether it is new.
 fn note_skipped(label: &'static str) -> bool {
-    static SKIPPED: OnceLock<Mutex<Vec<&'static str>>> = OnceLock::new();
-    let mut skipped = SKIPPED
-        .get_or_init(Default::default)
+    let mut skipped = skipped_list()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if skipped.contains(&label) {
@@ -187,21 +190,42 @@ fn format(key: &str, labels: &BTreeSet<String>) -> String {
     text
 }
 
+/// Reads the cache file into `cache` once for this run.
+fn load(cache: &mut Cache, info: &wgpu::AdapterInfo) {
+    if cache.loaded {
+        return;
+    }
+    cache.loaded = true;
+    cache.key = cache_key(info);
+    if let Ok(text) = std::fs::read_to_string(path()) {
+        let (key, labels) = parse(&text);
+        if key == cache.key {
+            cache.labels = labels;
+        }
+    }
+}
+
 /// Whether `info` refused `label` before, reading the cache file once.
 fn refused(info: &wgpu::AdapterInfo, label: &str) -> bool {
     let mut cache = cache()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !cache.loaded {
-        cache.loaded = true;
-        cache.key = cache_key(info);
-        if let Ok(text) = std::fs::read_to_string(path()) {
-            let (key, labels) = parse(&text);
-            if key == cache.key {
-                cache.labels = labels;
-            }
-        }
-    }
+    load(&mut cache, info);
+    cache.labels.contains(label)
+}
+
+/// Whether this GPU's cache already records `label` as refused, a previous
+/// start's compile: [`super::render_paths`] asks before any pipeline is built,
+/// so a flatten refusal the name check cannot know also picks the safe paths.
+/// False until [`set_adapter`] named the GPU: there is no key to match yet.
+pub fn refused_before(label: &str) -> bool {
+    let Some(info) = ADAPTER.get() else {
+        return false;
+    };
+    let mut cache = cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    load(&mut cache, info);
     cache.labels.contains(label)
 }
 
@@ -221,16 +245,7 @@ pub fn refused_by(label: &str, e: &dyn std::fmt::Display) {
     let mut cache = cache()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !cache.loaded {
-        cache.loaded = true;
-        cache.key = cache_key(info);
-        if let Ok(text) = std::fs::read_to_string(path()) {
-            let (key, labels) = parse(&text);
-            if key == cache.key {
-                cache.labels = labels;
-            }
-        }
-    }
+    load(&mut cache, info);
     if !cache.labels.insert(label.to_owned()) {
         log::warn!("Horizon renderer: {label} unavailable ({e})");
         return;
@@ -307,6 +322,17 @@ mod tests {
         let (other, read) = parse(&text.replace("10.15.7", "10.15.6"));
         assert_ne!(other, key);
         assert_eq!(read, labels);
+    }
+
+    /// The paths line names what was skipped: [`skipped`] reads the same list
+    /// [`note_skipped`] writes, once per label.
+    #[test]
+    fn a_skipped_label_is_reported_once() {
+        let label = "Flatten section draws (test)";
+        assert!(!skipped().contains(&label));
+        assert!(note_skipped(label));
+        assert!(!note_skipped(label));
+        assert!(skipped().contains(&label));
     }
 
     /// The OS version comes from the plist macOS keeps it in, whatever the

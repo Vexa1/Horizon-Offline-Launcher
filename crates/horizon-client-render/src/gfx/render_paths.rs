@@ -51,6 +51,12 @@ pub fn safe(info: &wgpu::AdapterInfo, env: Option<&str>) -> Option<&'static str>
     if super::compute::refuses_compute(info) {
         return Some("this GPU refuses compute pipelines");
     }
+    // A start whose flatten pipeline the driver refused left the same sections
+    // to draw one call each: the next start must not turn multi-draw and
+    // occlusion culling back on around a compute pass that cannot run.
+    if super::compute::refused_before("Flatten section draws") {
+        return Some("a compute pipeline was refused on an earlier start");
+    }
     None
 }
 
