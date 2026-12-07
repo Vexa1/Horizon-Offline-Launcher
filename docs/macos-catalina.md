@@ -90,9 +90,9 @@ the more precise `LSMinimumSystemVersion` 10.15.7.
 The minimum macOS says nothing about the instructions inside: Catalina Macs go back to
 2012, and an Ivy Bridge CPU (2012–2013) has no LZCNT, so one unguarded `lzcnt` in any of
 the three binaries is a crash before `main` — the failure an unguarded POPCNT caused on a
-Core 2 (#7264). Nothing in this tree asks for `-march=native`, `target-cpu=native` or any
-`target_feature` (mimalloc's C is compiled with the SDK's x86-64 default, and the only
-`#[target_feature]` code is aarch64 AES), but the C and assembly in dependencies can
+Core 2 (#7264). Nothing in this tree asks for `-march=native`, `target-cpu=native`, or a `target_feature`
+that adds an x86 instruction (mimalloc's C is compiled with the SDK's x86-64 default, and the
+only `#[target_feature]` code is aarch64's AES), but the C and assembly in dependencies can
 change with a `cargo update`, so the release job checks the built binaries with
 `tools/check_cpu_baseline.py` and publishes nothing if POPCNT or LZCNT is found.
 
