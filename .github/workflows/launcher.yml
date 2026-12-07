@@ -6,6 +6,8 @@
 # no tag has to be pushed, and no secret is required (a signature is added when one is set).
 # If the release step is refused, Settings > Actions > General > Workflow permissions must be
 # "Read and write permissions"; if a push creates no run, enable the workflow in the Actions tab.
+# A push that changes only an ignored path above, or no path at all (an empty commit), starts no
+# run: the first one after enabling the workflow needs a real change, or Run workflow.
 #
 # The version is launcher/Cargo.toml's. A release is `launcher@X.Y.Z` (the launcher: the .dmg, the
 # update zip and install.sh, GitHub's latest) and `vX.Y.Z` (the game: horizon-macos-x64.zip, which
