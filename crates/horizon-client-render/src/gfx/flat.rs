@@ -360,6 +360,12 @@ impl Flat {
     /// terrain pipeline as the per-section ones, without the origin buffer, and without
     /// vertex buffers when `pulled` (its vertex shader reads the page, `ARENA_BINDING`);
     /// `solid(layout, label, vertex entry, fragment entry)` a pulled solid one.
+    ///
+    /// `None` when the device does not build `flatten.wgsl`'s pipelines: Metal 1.0
+    /// (Intel HD 4000 and other Ivy Bridge) answers every compute pipeline with
+    /// "Compiler encountered an internal error" (domain CompilerError, code 1), which
+    /// is fatal outside an error scope. The caller draws sections one call each
+    /// instead, as on every backend where `wanted` is false.
     pub fn new(
         device: &wgpu::Device,
         terrain_layout: &wgpu::BindGroupLayout,
@@ -375,7 +381,7 @@ impl Flat {
             bool,
         ) -> wgpu::RenderPipeline,
         solid: impl Fn(&wgpu::PipelineLayout, &str, &str, &str) -> SolidPipeline,
-    ) -> Self {
+    ) -> Option<Self> {
         let vertex = wgpu::ShaderStages::VERTEX;
         let compute = wgpu::ShaderStages::COMPUTE;
         let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -408,6 +414,8 @@ impl Flat {
                 storage(4, compute, false),
             ],
         });
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Flatten section draws"),
             source: wgpu::ShaderSource::Wgsl(include_str!("flatten.wgsl").into()),
@@ -430,9 +438,17 @@ impl Flat {
         };
         let flatten = compute_pipeline(&compute_layout, "flatten");
         let flatten_seen = compute_pipeline(&seen_layout, "flatten_seen");
+        // A device lost between the scopes' pushes answers pipeline creation with a
+        // silent placeholder and reports its invalidity only when the layout is asked
+        // for, which must happen inside the scopes (#3866, `animate::pipeline`).
+        let _ = flatten.get_bind_group_layout(0);
+        let _ = flatten_seen.get_bind_group_layout(0);
         let storage_usage = wgpu::BufferUsages::STORAGE;
         let back = Some(wgpu::Face::Back);
-        Self {
+        // The render pipelines are made under the scopes too: a driver that refuses any
+        // entry of `flatten.wgsl`, and not only its compute ones, must fall back here
+        // rather than panic in one of them.
+        let flat = Self {
             // The solid draws read either layout of the solid quads (`mesher::packed`) from
             // the page; translucent ones keep their vertex buffer.
             solid: solid(
@@ -524,7 +540,15 @@ impl Flat {
             range_align: (u64::from(device.limits().min_storage_buffer_offset_alignment) / 16)
                 .max(1),
             page_instances: false,
+        };
+        let internal = pollster::block_on(internal.pop());
+        if let Some(e) = internal.or(pollster::block_on(validation.pop())) {
+            log::warn!(
+                "Horizon renderer: sections drawn one call each (the device did not compile their shader: {e})"
+            );
+            return None;
         }
+        Some(flat)
     }
     /// A section uploaded to `vertices` vertices from `start` of the page keyed `page`:
     /// its id, which its blocks now name (written through `uploads` in `encoder`).
