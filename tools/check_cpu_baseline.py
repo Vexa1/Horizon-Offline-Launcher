@@ -23,10 +23,21 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 FORBIDDEN = ("popcnt", "lzcnt")
 LABEL = re.compile(r"^([0-9a-f]+) <(.*)>:$")
 INSTRUCTION = re.compile(r"^\s*([0-9a-f]+):\s+(\S+)")
+
+
+def fail(message):
+    """Report the reason as a workflow annotation, then stop.
+
+    The job log of a failing run is admin-only on GitHub, while annotations are not, so
+    every way this check can fail has to say why in one of these lines.
+    """
+    print(f"::error::{message}")
+    sys.exit(1)
 
 
 def find_objdump():
@@ -63,11 +74,17 @@ def forbidden_uses(lines):
 
 
 def check(objdump, path):
-    proc = subprocess.Popen([objdump, "-d", "--no-show-raw-insn", path], stdout=subprocess.PIPE,
-                            text=True, errors="replace")
-    uses = list(forbidden_uses(proc.stdout))
-    if proc.wait() != 0:
-        sys.exit(f"llvm-objdump failed on {path}")
+    # stderr goes to a file: objdump can be loud about a binary it dislikes, and a full
+    # pipe would deadlock while stdout is being read.
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as err:
+        proc = subprocess.Popen([objdump, "-d", "--no-show-raw-insn", path],
+                                stdout=subprocess.PIPE, stderr=err, text=True, errors="replace")
+        uses = list(forbidden_uses(proc.stdout))
+        status = proc.wait()
+        err.seek(0)
+        complaint = " ".join(err.read().split())[:300]
+    if status != 0:
+        fail(f"llvm-objdump exited {status} on {path}: {complaint or 'no message'}")
     for address, symbol, mnemonic in uses[:20]:
         print(f"{path}: {mnemonic} at 0x{address} in {symbol}")
     if len(uses) > 20:
@@ -81,12 +98,12 @@ def main():
     args = parser.parse_args()
     objdump = find_objdump()
     if not objdump:
-        sys.exit("llvm-objdump not found: rustup component add llvm-tools, or set LLVM_OBJDUMP")
+        fail("llvm-objdump not found: rustup component add llvm-tools, or set LLVM_OBJDUMP")
+    print(f"checking with {objdump}")
     failed = [path for path in args.binaries if not check(objdump, path)]
     if failed:
-        print(f"::error::{', '.join(failed)}: {'/'.join(FORBIDDEN)} without a CPU check crash CPUs "
-              "older than Nehalem (#7264); find the C library or target_feature that emits them")
-        sys.exit(1)
+        fail(f"{', '.join(failed)}: {'/'.join(FORBIDDEN)} without a CPU check crash CPUs "
+             "older than Nehalem (#7264); find the C library or target_feature that emits them")
     print(f"no {'/'.join(FORBIDDEN)} in {len(args.binaries)} binaries")
 
 

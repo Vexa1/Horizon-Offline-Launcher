@@ -127,7 +127,19 @@ jobs:
       # would crash on the player's Mac is not published.
       - name: No instruction older Intel Macs lack
         run: |
-          rustup component add llvm-tools-preview
+          # The component is a download of its own: retry it once, and say why if it still
+          # fails (the job log is admin-only; an annotation is what is readable later).
+          for attempt in 1 2; do
+            if message=$(rustup component add llvm-tools-preview 2>&1); then
+              break
+            fi
+            if [[ $attempt == 2 ]]; then
+              echo "::error::could not install llvm-tools-preview: $(printf '%s' "$message" | tr '\n' ' ' | cut -c1-300)"
+              exit 1
+            fi
+            echo "retrying llvm-tools-preview: $(printf '%s' "$message" | tr '\n' ' ' | cut -c1-200)"
+            sleep 20
+          done
           python3 tools/check_cpu_baseline.py \
             launcher/target/release/horizon-launcher \
             target/release/horizon-client \
