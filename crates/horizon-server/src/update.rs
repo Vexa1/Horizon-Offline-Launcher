@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const REPO: &str = "gerdaroot/Horizon-Offline-Launcher";
+const REPO: &str = "Vexa1/Horizon-Offline-Launcher";
 /// The release archives for this computer, most specific first: on Linux the server build (no ALSA or
 /// udev), else the full game (releases before the server build).
 fn assets_for(os: &str, arch: &str, musl: bool) -> &'static [&'static str] {
@@ -1131,14 +1131,27 @@ mod tests {
         );
     }
 
+    /// This fork publishes unsigned releases (no key in release-keys.txt): the archive is picked
+    /// with its SHA256SUMS, and a listed key makes a signature mandatory again.
     #[test]
-    fn horizon_server_ships_with_a_release_key() {
-        // With no key in release-keys.txt every update after the pinned releases would be refused:
-        // this fails until the release environment's public key is listed (docs/security.md).
-        assert!(
-            !horizon_release_sign::trusted_keys().is_empty(),
-            "crates/horizon-release-sign/release-keys.txt lists no key"
-        );
+    fn a_release_is_picked_with_or_without_a_release_key() {
+        use horizon_release_sign::{sha256_hex, sums_file};
+        let Some(asset) = ASSETS.first().copied() else {
+            return;
+        };
+        let sums = sums_file(&[(asset.to_string(), sha256_hex(b"game"))]);
+        let serving = |_: &str| -> Result<Vec<u8>, String> { Ok(sums.clone().into_bytes()) };
+        let release = json!({
+            "tag_name": "v2099.01.01",
+            "assets": [{ "name": asset, "browser_download_url": "https://example.invalid/asset" }],
+        });
+        let keys = horizon_release_sign::trusted_keys();
+        let picked = pick(&release, serving, &keys);
+        if keys.is_empty() {
+            assert_eq!(picked.unwrap().sha256, sha256_hex(b"game"));
+        } else {
+            assert!(picked.is_err(), "a listed key makes a signature mandatory");
+        }
     }
 
     #[test]

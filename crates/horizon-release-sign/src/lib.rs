@@ -255,17 +255,32 @@ fn digest_in(
     signature: Option<&str>,
     keys: &[PublicKey],
 ) -> Result<String, String> {
-    let (Some(sums), Some(signature)) = (sums, signature) else {
+    let Some(sums) = sums else {
         return Err(format!(
             "{name} is not signed, and Horizon installs only signed releases: pick a newer version."
         ));
     };
-    verify(signed_for, sums, signature, keys)?
+    // A build with no release key (a fork publishing its own builds, release-keys.txt) has
+    // nothing to check a signature with: its releases carry SHA256SUMS alone, and a download is
+    // checked against that. That catches a corrupted file, never a replaced one; listing a key
+    // in release-keys.txt makes the signature mandatory again.
+    let listed = if keys.is_empty() {
+        let text = std::str::from_utf8(sums).map_err(|_| format!("{SUMS} is not text"))?;
+        parse_sums(text)?
+    } else {
+        let Some(signature) = signature else {
+            return Err(format!(
+                "{name} is not signed, and Horizon installs only signed releases: pick a newer version."
+            ));
+        };
+        verify(signed_for, sums, signature, keys)?
+    };
+    listed
         .into_iter()
         .find(|(n, _)| n == asset)
         .map(|(_, hex)| hex)
         .ok_or_else(|| {
-            format!("{asset} is not in {name}'s signed checksums, so it was not installed.")
+            format!("{asset} is not in {name}'s checksums, so it was not installed.")
         })
 }
 
@@ -575,6 +590,36 @@ mod tests {
         assert_eq!(nightly_date("nightly"), None);
         assert_eq!(nightly_date("v0.2.95"), None);
         assert!(is_nightly(&v));
+    }
+
+    /// A fork with no key in release-keys.txt publishes SHA256SUMS alone: the download is still
+    /// checked against the list, and the file has to be in it.
+    #[test]
+    fn a_build_without_a_key_checks_unsigned_checksums() {
+        let sums = sums_file(&[(
+            "horizon-macos-x64.zip".into(),
+            sha256_hex(b"game"),
+        )]);
+        let digest = |asset: &str, sums: Option<&[u8]>| {
+            signed_digest("v2099.01.01", asset, sums, None, &[])
+        };
+        assert_eq!(
+            digest("horizon-macos-x64.zip", Some(sums.as_bytes())),
+            Ok(sha256_hex(b"game"))
+        );
+        // Not the file the list names, or no list at all: refused.
+        assert!(digest("other.zip", Some(sums.as_bytes())).is_err());
+        assert!(digest("horizon-macos-x64.zip", None).is_err());
+        // A key makes the signature mandatory: the same unsigned release is refused.
+        let (key, _) = SigningKey::generate().unwrap();
+        assert!(signed_digest(
+            "v2099.01.01",
+            "horizon-macos-x64.zip",
+            Some(sums.as_bytes()),
+            None,
+            &[key.public()]
+        )
+        .is_err());
     }
 
     #[test]

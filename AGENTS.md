@@ -2,7 +2,7 @@
 
 ## This repository is a fork
 
-This is **Horizon Offline Launcher** (`gerdaroot/Horizon-Offline-Launcher`), a fork of
+This is **Horizon Offline Launcher** (`Vexa1/Horizon-Offline-Launcher`), a fork of
 [Horizon](https://github.com/horizon-rust/horizon). The fork changes the launcher only:
 
 - Playing needs no Microsoft account (`launcher/src/account.rs`: `launch` never refuses;
@@ -14,21 +14,20 @@ This is **Horizon Offline Launcher** (`gerdaroot/Horizon-Offline-Launcher`), a f
   Prism's folder; a lone jar (copied to Downloads) takes the libraries and assets of a launcher folder
   that has 26.3 (`backend::minecraft_folders`). AstralRinth (`AstralRinthApp`) is searched like the
   Modrinth App.
-- Updates come only from this fork (`backend::REPO`, also `horizon-server`'s update.rs), signed with
-  its own key (`crates/horizon-release-sign/release-keys.txt`; the private key is the repository's
-  `RELEASE_SIGNING_KEY` secret). The launcher updates itself unless `HORIZON_LAUNCHER_NO_SELF_UPDATE=1`.
-- Releases: a `launcher@X.Y.Z` tag runs `.github/workflows/launcher.yml` (the launcher, GitHub's
-  "latest" release, with the Windows installer `Horizon-Offline-Launcher-Setup.exe` from
-  `packaging/windows/setup.iss`, install.ps1 and install.sh). The game ships as Nightlies, as
-  upstream's does: running `.github/workflows/game.yml` (input `upstream`, default `nightly`) builds
-  this fork's horizon-client (Linux, Windows x64 and ARM64, macOS), puts it into that upstream
-  release's files (exporters and the rest come from there), signs them for the nightly channel
-  (SHA256SUMS.sig) and for the build's own version (SHA256SUMS.v2.sig, `ALSO_FOR`, which current
-  launchers require; a Nightly without it is listed but never offered as an update,
-  `backend::game_releases_with`) and publishes the `nightly` pre-release, "Nightly <date> · <fork commit>"
-  (`nightly::version_of`). The Windows ARM64 builds (game and launcher) are optional. Old fork releases `vX.Y.Z[.R]` stay: the fourth
-  number is a fork revision (`backend::release_order`). Native mods take sources and commits from
-  this fork, else from upstream (`native_mods::either_repo`, `backend::UPSTREAM_REPO`).
+- Updates come only from this fork (`backend::REPO`, also `horizon-server`'s update.rs). Its
+  releases are unsigned by default (`crates/horizon-release-sign/release-keys.txt` lists no key),
+  so the launcher checks a download against the release's SHA256SUMS; adding a public key there and
+  the private half as the `RELEASE_SIGNING_KEY` secret signs every release again. The launcher
+  updates itself unless `HORIZON_LAUNCHER_NO_SELF_UPDATE=1`.
+- Releases are Intel macOS only (macOS 10.15.7, Catalina): `.github/workflows/launcher.yml` runs on
+  every push to main and by hand on `macos-15-intel` with `MACOSX_DEPLOYMENT_TARGET=10.15`, builds
+  the launcher and the game (`horizon-client`, `horizon-prepare`), checks all three with
+  `tools/macos_compat.py`, packages `Horizon.app` (`packaging/macos/package.sh`) and publishes, with
+  the workflow's own token and no tag to push: `launcher@X.Y.Z` (the `.dmg`, the update zip and
+  install.sh; GitHub's "latest") and `vX.Y.Z` (the game zip the launcher installs by itself). The
+  version is `launcher/Cargo.toml`'s; bump it to publish a new one. Old fork releases `vX.Y.Z[.R]`
+  stay: the fourth number is a fork revision (`backend::release_order`). Native mods take sources and
+  commits from this fork, else from upstream (`native_mods::either_repo`, `backend::UPSTREAM_REPO`).
 - The protocol reads a compressed packet like vanilla's Inflater: exactly the declared size, without
   needing the stream's end (`horizon-protocol` frame.rs, `Inflater::inflate`).
 - Horizon's GitHub mirror serves upstream's repository only (`github::mirror_url_with`).
@@ -40,7 +39,8 @@ This is **Horizon Offline Launcher** (`gerdaroot/Horizon-Offline-Launcher`), a f
 - Offline skins and capes: the launcher passes `HORIZON_OFFLINE_SKIN`/`_MODEL` and
   `HORIZON_OFFLINE_CAPE` (`launcher/src/skins.rs`); the client reads them
   (`horizon-client-render/src/skins.rs`, `offline_skin`, `offline_cape`).
-- Install: `Horizon-Offline-Launcher-Setup.exe`, `install.ps1`, `install.sh`, `build.ps1` at the root.
+- Install: `install.sh` (macOS Intel). `Horizon-Offline-Launcher-Setup.exe`, `install.ps1` and
+  `build.ps1` are left from the multi-platform fork; nothing builds or publishes them now.
 
 Upstream's process rules below (Ludovic's attribution lines, PR labels, release batches, the parity
 harnesses) are about upstream's repository; in this fork, commits and PRs carry no agent

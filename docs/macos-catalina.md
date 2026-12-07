@@ -31,7 +31,7 @@ regression fails the build rather than reaching a Catalina player.
 | wgpu 30 / Metal | macOS 10.13 | `third_party/wgpu-hal/src/metal/mod.rs` states 10.13, and its 10.15 paths are guarded with `available!(macos = 10.15)` |
 | GPUI Fast's bundled Metal library | was macOS 12 | `launcher/third_party/gpui-fast-apple` builds it for 10.15; the precompiled shaders load at startup |
 | The Mach-O minimum of the build | must be ≤ 10.15 | Set with `MACOSX_DEPLOYMENT_TARGET=10.15`; the SDK's default is newer |
-| `Info.plist` (Horizon.app) | must be ≤ 10.15.7 | `package.sh` sets 10.15.7 on the x64 app (`Info.plist` itself says 12.0, which the Apple Silicon app keeps); the x64 zip and DMG hold it, and `install.sh` installs it |
+| `Info.plist` (Horizon.app) | must be ≤ 10.15.7 | `Info.plist` says 10.15.7 and `package.sh` refuses anything else; the zip and DMG hold it, and `install.sh` installs it |
 | Java 25, for Prepare | **macOS 11 from Mojang**; 10.15 from BellSoft | Checked from Mojang's `java-runtime-epsilon` manifest: its `bin/java` and `libjvm.dylib` have `minos 11.0` |
 
 The Intel release assets, `horizon-launcher-macos-x64.zip` (the archive launchers update
@@ -76,9 +76,8 @@ python3 tools/macos_compat.py check \
   target/release/horizon-prepare --max 10.15.7 --arch x86_64
 ```
 
-A Nightly whose preparer sources differ from the launcher's runs the version's own
-`horizon-prepare`. The game workflow replaces that macOS binary with a 10.15 build of this
-fork's preparer, so Prepare does not fall back to Horizon's newer binary on Catalina; the
+The game release (`.github/workflows/launcher.yml`) ships this tree's `horizon-prepare` beside
+`horizon-client`, so Prepare uses a 10.15 build of this fork's preparer on Catalina; the
 version's own resource lock still drives what it prepares.
 
 `tools/macos_compat.py` reads the Mach-O's `LC_BUILD_VERSION`/`LC_VERSION_MIN_MACOSX`
@@ -91,7 +90,7 @@ Packaging the launcher:
 
 ```sh
 MACOSX_DEPLOYMENT_TARGET=10.15 cargo build --release --manifest-path launcher/Cargo.toml
-packaging/macos/package.sh launcher/target/release/horizon-launcher 0.0.0 out x64
+packaging/macos/package.sh launcher/target/release/horizon-launcher 0.0.0 out
 ```
 
 `package.sh` refuses an Intel app whose minimum is newer than 10.15.7. Its
@@ -112,9 +111,9 @@ xattr -dr com.apple.quarantine "$HOME/Applications/Horizon.app"
 "$HOME/Applications/Horizon.app/Contents/MacOS/horizon-launcher" --version
 ```
 
-Then, in the launcher: install the Nightly, install Liberica JDK 25, press Prepare, press
-Play. Check the log in `~/Library/Application Support/horizon-launcher` (or the data folder
-shown in Settings) and the game's log in the game folder.
+Then, in the launcher: it installs the game build by itself, install Liberica JDK 25, press
+Prepare, press Play. Check the log in `~/Library/Application Support/horizon-launcher` (or the
+data folder shown in Settings) and the game's log in the game folder.
 
 Useful checks on any binary:
 
@@ -147,31 +146,24 @@ hardware, so neither is a useful Catalina test.
 
 ### 3. GitHub Actions (build and static checks, no Catalina machine needed)
 
-The [`macos-catalina`](../.github/workflows/macos-catalina.yml) workflow runs when its own file
-changes on main, and can be run by hand (**Actions → macos-catalina → Run workflow**). On
-`macos-15-intel` it:
+The [`launcher`](../.github/workflows/launcher.yml) workflow runs on every push to main and by
+hand (**Actions → launcher → Run workflow**). On `macos-15-intel` it:
 
-1. builds the launcher with `MACOSX_DEPLOYMENT_TARGET=10.15`, checks the Mach-O minimum
-   and frameworks, runs `--version`, the Catalina-related library tests (the Java version
-   check, the language tables, the links) and `offline_play`, then packages the Intel build
-   with `packaging/macos/package.sh` — the artifact holds `Horizon.app` in
-   `horizon-launcher-macos-x64-catalina.zip` and the installer
-   `horizon-launcher-macos-x64-catalina.dmg`, so packaging failures show up before a tag;
-2. builds the client and the macOS preparer, checks both the same way, and runs `--help`,
-   which exits before any window or GPU work.
+1. builds the launcher and the game (client and macOS preparer) with
+   `MACOSX_DEPLOYMENT_TARGET=10.15`, runs the release checks (`horizon-release-sign`'s tests and
+   the launcher's checksum and asset-list tests), and checks all three binaries with
+   `tools/macos_compat.py` and `--version`/`--help`;
+2. packages the Intel build with `packaging/macos/package.sh` into `Horizon.app`, `horizon-launcher-macos-x64.zip` (the archive launchers update themselves from) and `horizon-launcher-macos-x64.dmg`, refusing a zip that does not hold the app or a dmg that `hdiutil` will not verify;
+3. publishes `launcher@X.Y.Z` (the launcher, GitHub's latest) and `vX.Y.Z` (the game zip the launcher installs), with `SHA256SUMS` and, when the repository has a signing key, its signature.
 
-The release workflows build the Intel assets on `macos-15-intel` too (GitHub retired
-`macos-13` in December 2025 and keeps `macos-15-intel` until August 2027), and run the same
-compatibility check before publishing. The launcher's release job packages the Intel build
-with `packaging/macos/package.sh` into `Horizon.app`, `horizon-launcher-macos-x64.zip` (the
-archive launchers update themselves from) and `horizon-launcher-macos-x64.dmg`, and refuses a
-zip that does not hold the app. This proves the binaries are *targeted* at Catalina and that
-the code links without newer frameworks; it cannot prove a GPU path on a real Catalina Mac.
+GitHub retired `macos-13` in December 2025 and keeps `macos-15-intel` until August 2027). This
+proves the binaries are *targeted* at Catalina and that the code links without newer
+frameworks; it cannot prove a GPU path on a real Catalina Mac.
 
 ## When something fails
 
 - **"Horizon needs macOS 10.15.7 or later"** from `install.sh`: `sw_vers` is older than
-  10.15.7 (`10.15.0` through `10.15.6` included), or `uname -m` is not `x86_64`/`arm64`.
+  10.15.7 (`10.15.0` through `10.15.6` included), or `uname -m` is not `x86_64`.
 - **"needs macOS 11.0, newer than 10.15.7"** from `tools/macos_compat.py`: the build did not
   get `MACOSX_DEPLOYMENT_TARGET=10.15`. Rebuild; packaging alone cannot fix it.
 - **Prepare says Minecraft's Java needs macOS 11**: install Liberica JDK 25, then check

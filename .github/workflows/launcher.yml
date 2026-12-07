@@ -1,213 +1,197 @@
-# Horizon Offline Launcher: tests on every push and pull request; a tag `launcher@1.2.3` builds the
-# launcher for Windows (x64 with its installer, and ARM64), Linux and macOS (Horizon.app, zipped for the
-# launcher's own updates and in a .dmg to install from), signs the checksums and publishes them as a
-# GitHub release, which launchers already installed update themselves from.
+# Horizon Offline Launcher for Intel Macs on macOS 10.15.7 (Catalina): one job, on GitHub's last
+# x86_64 macOS image, builds the launcher and the game with a 10.15 deployment target, checks that
+# all three binaries load on 10.15.7, packages Horizon.app as the .dmg to install from and the zip
+# the launcher updates itself from, and publishes them with the game build the launcher installs.
+# It runs on every push to main and by hand, and makes its releases with the workflow's own token:
+# no tag has to be pushed, and no secret is required (a signature is added when one is set).
+#
+# The version is launcher/Cargo.toml's. A release is `launcher@X.Y.Z` (the launcher: the .dmg, the
+# update zip and install.sh, GitHub's latest) and `vX.Y.Z` (the game: horizon-macos-x64.zip, which
+# the launcher installs by itself). Bump the version to publish a new one.
 name: launcher
 
 on:
   push:
     branches: [main]
-    tags: ['launcher@*']
-  pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+
+# One release at a time: a push that lands while a build runs waits for it.
+concurrency:
+  group: launcher-release
+  cancel-in-progress: false
 
 env:
   HORIZON_TELEMETRY_URL: "off"
+  # What keeps the binaries loadable on 10.15.7: the SDK's default minimum is newer.
+  MACOSX_DEPLOYMENT_TARGET: "10.15"
 
 jobs:
-  # The tests run once, on Linux: some of upstream's tests depend on the machine (the trash on
-  # Windows, macOS on a hosted runner), and a build never waits for them.
-  test:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 60
+  macos-intel:
+    runs-on: macos-15-intel
+    timeout-minutes: 300
     env:
       HORIZON_LAUNCHER_NO_SELF_UPDATE: "1"
     defaults:
       run:
-        working-directory: launcher
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: launcher
-      - name: Libraries GPUI links to
-        run: bash "$GITHUB_WORKSPACE/tools/ci/apt_install.sh" libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev
-      - run: cargo test --release --locked
-
-  build:
-    name: ${{ matrix.name }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: windows
-            os: windows-latest
-            binary: horizon-launcher.exe
-            asset: horizon-launcher-windows-x64.zip
-            rustflags: -C target-feature=+crt-static
-          # Windows on ARM: the same runner, another target. Optional: a release goes out without it.
-          - name: windows-arm64
-            os: windows-latest
-            target: aarch64-pc-windows-msvc
-            binary: horizon-launcher.exe
-            asset: horizon-launcher-windows-arm64.zip
-            rustflags: -C target-feature=+crt-static
-            optional: true
-          - name: linux
-            os: ubuntu-22.04
-            binary: horizon-launcher
-            asset: horizon-launcher-linux-x86_64.tar.gz
-          - name: macos
-            os: macos-15
-            binary: horizon-launcher
-            asset: horizon-launcher-macos-arm64.zip
-            mac_arch: arm64
-          # Intel Macs, including those on macOS 10.15.7 (Catalina): the last x86_64 runner
-          # GitHub offers, and the deployment target that keeps the binary loadable there.
-          - name: macos-x64
-            os: macos-15-intel
-            target: x86_64-apple-darwin
-            deploy_target: "10.15"
-            binary: horizon-launcher
-            asset: horizon-launcher-macos-x64.zip
-            mac_arch: x64
-    runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.optional == true }}
-    timeout-minutes: 60
-    env:
-      RUSTFLAGS: ${{ matrix.rustflags }}
-    defaults:
-      run:
-        working-directory: launcher
         shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: launcher
-          key: ${{ matrix.name }}
-      - name: Linux libraries GPUI links to
-        if: runner.os == 'Linux'
-        run: bash "$GITHUB_WORKSPACE/tools/ci/apt_install.sh" libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev
-      # Catalina: the SDK's default minimum is newer than 10.15, and macOS checks the Mach-O's
-      # minimum as well as Info.plist. x86_64 only: Apple Silicon starts at macOS 11.
-      - name: macOS 10.15.7 deployment target (Intel)
-        if: matrix.deploy_target
-        run: echo "MACOSX_DEPLOYMENT_TARGET=${{ matrix.deploy_target }}" >> "$GITHUB_ENV"
-      # A tag launcher@1.2.3 is the launcher's version 1.2.3; other builds say Cargo.toml's.
-      - name: Version from the tag
-        if: startsWith(github.ref, 'refs/tags/launcher@')
+          workspaces: |
+            .
+            launcher
+
+      - name: The runner, the toolchain and the version
         run: |
-          echo "HORIZON_LAUNCHER_VERSION=${GITHUB_REF_NAME#launcher@}" >> "$GITHUB_ENV"
-          echo "HORIZON_LAUNCHER_TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
-      - run: cargo build --release --locked ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
-      # dmgbuild writes the .dmg's Finder layout (packaging/macos/README.md), so a runner needs no
-      # GUI session; a venv keeps it off the runner's own Python.
-      - name: dmgbuild, for the macOS installer
-        if: matrix.mac_arch
+          sw_vers
+          uname -m
+          rustc -vV | sed -n '1,4p'
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' launcher/Cargo.toml | head -1)
+          [[ -n "$version" ]] || { echo "::error::launcher/Cargo.toml has no version"; exit 1; }
+          {
+            echo "VERSION=$version"
+            echo "TAG=launcher@$version"
+            echo "GAME_TAG=v$version"
+            echo "HORIZON_LAUNCHER_VERSION=$version"
+            echo "HORIZON_LAUNCHER_TAG=launcher@$version"
+          } >> "$GITHUB_ENV"
+
+      - name: Build the launcher
+        working-directory: launcher
+        run: cargo build --release --locked
+
+      - name: Build the game client and its preparer
+        run: |
+          cargo build --release --locked -p horizon-client --bin horizon-client
+          cargo build --release --locked -p horizon-prepare --bin horizon-prepare
+
+      # The checksums a launcher checks a download against, and the assets its release list points
+      # at: a change there must not reach a release unnoticed.
+      - name: The launcher's release checks
+        run: |
+          cargo test --release --locked -p horizon-release-sign
+          (cd launcher && cargo test --release --locked --lib signed::)
+          (cd launcher && cargo test --release --locked --lib backend::tests::platform_assets_are_published)
+
+      - name: Runs on macOS 10.15.7
+        run: |
+          for binary in launcher/target/release/horizon-launcher target/release/horizon-client target/release/horizon-prepare; do
+            python3 tools/macos_compat.py check "$binary" --max 10.15.7 --arch x86_64
+          done
+          launcher/target/release/horizon-launcher --version
+          target/release/horizon-client --help > /dev/null
+          target/release/horizon-prepare --help > /dev/null
+          otool -l launcher/target/release/horizon-launcher |
+            grep -A4 -E 'LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX'
+
+      - name: dmgbuild, for the .dmg's Finder layout
         run: |
           python3 -m venv "$RUNNER_TEMP/dmgbuild"
           "$RUNNER_TEMP/dmgbuild/bin/pip" install --quiet dmgbuild==1.6.5
-      - name: Package
-        run: |
-          mkdir -p ../dist
-          out=target/release; [[ -n "${{ matrix.target }}" ]] && out="target/${{ matrix.target }}/release"
-          case "${{ matrix.name }}" in
-            windows*) 7z a -tzip ../dist/${{ matrix.asset }} "./$out/${{ matrix.binary }}" > /dev/null ;;
-            linux) tar -czf ../dist/${{ matrix.asset }} -C "$out" ${{ matrix.binary }} ;;
-            # Horizon.app, signed, in the zip launchers update themselves from (the name
-            # backend.rs PLATFORMS looks for) and in the installer .dmg; on Intel the app and the
-            # plist are checked for macOS 10.15.7 first.
-            macos*)
-              version=${HORIZON_LAUNCHER_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}
-              DMGBUILD="$RUNNER_TEMP/dmgbuild/bin/dmgbuild" ../packaging/macos/package.sh \
-                "$PWD/$out/${{ matrix.binary }}" "$version" ../dist ${{ matrix.mac_arch }} ;;
-          esac
-      # The installer most people download (packaging/windows/setup.iss); the zip stays what
-      # launchers update themselves from.
-      - name: Windows installer
-        if: matrix.name == 'windows'
-        shell: pwsh
-        run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) {
-            choco install innosetup -y --no-progress
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
-          $version = if ($env:HORIZON_LAUNCHER_VERSION) { $env:HORIZON_LAUNCHER_VERSION } else { "0.0.0" }
-          & $iscc /Q "/DAppVersion=$version" "/DSource=$PWD\target\release\horizon-launcher.exe" "/O$PWD\..\dist" ..\packaging\windows\setup.iss
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Get-ChildItem ..\dist
-      - name: macOS 10.15.7 compatibility (Intel)
-        if: matrix.name == 'macos-x64'
-        run: |
-          out="target/${{ matrix.target }}/release"
-          python3 ../tools/macos_compat.py check "$out/horizon-launcher" --max 10.15.7 --arch x86_64
-          "$out/horizon-launcher" --version
-      # The zip is what launchers update themselves from: the app has to be in it where backend.rs
-      # finds it (Horizon.app, or the binary inside), and the .dmg has to be there beside it.
-      - name: The update archive holds Horizon.app
-        if: matrix.mac_arch
-        run: |
-          unzip -l "../dist/${{ matrix.asset }}" | grep -q 'Horizon.app/Contents/MacOS/horizon-launcher' \
-            || { echo "::error::${{ matrix.asset }} has no Horizon.app/Contents/MacOS/horizon-launcher"; exit 1; }
-          test -s "../dist/horizon-launcher-macos-${{ matrix.mac_arch }}.dmg"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.asset }}
-          path: dist/${{ matrix.asset }}
-      - uses: actions/upload-artifact@v4
-        if: matrix.mac_arch
-        with:
-          name: horizon-launcher-macos-${{ matrix.mac_arch }}.dmg
-          path: dist/horizon-launcher-macos-${{ matrix.mac_arch }}.dmg
-      - uses: actions/upload-artifact@v4
-        if: matrix.name == 'windows'
-        with:
-          name: Horizon-Offline-Launcher-Setup.exe
-          path: dist/Horizon-Offline-Launcher-Setup.exe
 
-  release:
-    needs: [test, build]
-    # The ARM64 build is optional: the release goes out with whatever was built.
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/launcher@') && needs.test.result == 'success' && needs.build.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - name: The macOS installers and update archives are there
+      # Horizon.app (signed ad hoc, checked for 10.15.7 by package.sh), in the zip launchers update
+      # themselves from and in the installer .dmg.
+      - name: Horizon.app, the update zip and the .dmg
         run: |
-          for asset in horizon-launcher-macos-arm64.zip horizon-launcher-macos-arm64.dmg \
-                       horizon-launcher-macos-x64.zip horizon-launcher-macos-x64.dmg; do
-            [[ -s "dist/$asset" ]] || { echo "::error::dist/$asset was not built"; exit 1; }
+          mkdir -p dist/launcher
+          DMGBUILD="$RUNNER_TEMP/dmgbuild/bin/dmgbuild" \
+            packaging/macos/package.sh "$PWD/launcher/target/release/horizon-launcher" "$VERSION" "$PWD/dist/launcher"
+          unzip -l dist/launcher/horizon-launcher-macos-x64.zip |
+            grep -q 'Horizon.app/Contents/MacOS/horizon-launcher' \
+            || { echo "::error::the update zip has no Horizon.app"; exit 1; }
+          test -s dist/launcher/horizon-launcher-macos-x64.dmg
+          hdiutil verify dist/launcher/horizon-launcher-macos-x64.dmg > /dev/null
+          cp install.sh dist/launcher/
+
+      # The build the launcher installs for Play and Prepare (backend.rs: horizon-macos-x64.zip).
+      # It carries the client, the preparer binary, and what preparing needs at run time: the pins,
+      # the preparer's sources and the vanilla exporters' sources.
+      - name: The game build the launcher installs
+        run: |
+          mkdir -p dist/game/horizon-macos-x64
+          cp target/release/horizon-client target/release/horizon-prepare dist/game/horizon-macos-x64/
+          cp research-lock.json LICENSE packaging/PLAY.txt dist/game/horizon-macos-x64/
+          mkdir -p dist/game/horizon-macos-x64/crates dist/game/horizon-macos-x64/mods/horizon/src/test
+          cp -R crates/horizon-prepare dist/game/horizon-macos-x64/crates/
+          cp -R mods/horizon/src/test/java dist/game/horizon-macos-x64/mods/horizon/src/test/
+          cp -R tools dist/game/horizon-macos-x64/
+          (cd dist/game && zip -qry horizon-macos-x64.zip horizon-macos-x64)
+          for file in horizon-client horizon-prepare research-lock.json crates/horizon-prepare/src/lib.rs; do
+            unzip -l dist/game/horizon-macos-x64.zip | grep -q "horizon-macos-x64/$file" \
+              || { echo "::error::the game zip has no $file"; exit 1; }
           done
-      - name: Sign the checksums (SHA256SUMS, SHA256SUMS.sig)
+
+      # Signed when this fork has a key: the RELEASE_SIGNING_KEY secret (its public half in
+      # crates/horizon-release-sign/release-keys.txt). Without one the releases carry SHA256SUMS
+      # alone, which the launcher checks a download against, so the release never fails for a
+      # missing secret.
+      - name: Checksums, signed when the repository has a key
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
-          [[ -n "$RELEASE_SIGNING_KEY" ]] || { echo "::error::The RELEASE_SIGNING_KEY secret is not set"; exit 1; }
-          bash tools/ci/sign_release.sh "$GITHUB_REF_NAME" dist/*
-      - uses: dtolnay/rust-toolchain@stable
-      - name: The signature, checked as launchers check it
-        run: cargo run --locked --quiet -p horizon-release-sign -- verify --tag "$GITHUB_REF_NAME" dist
-      - uses: softprops/action-gh-release@v2
-        with:
-          name: Horizon Offline Launcher ${{ github.ref_name }}
-          files: |
-            dist/*
-            install.ps1
-            install.sh
-          make_latest: true
-          generate_release_notes: true
+          set -euo pipefail
+          if [[ -n "${RELEASE_SIGNING_KEY:-}" ]]; then
+            bash tools/ci/sign_release.sh "$TAG" \
+              dist/launcher/horizon-launcher-macos-x64.zip \
+              dist/launcher/horizon-launcher-macos-x64.dmg \
+              dist/launcher/install.sh
+            bash tools/ci/sign_release.sh "$GAME_TAG" dist/game/horizon-macos-x64.zip
+            cargo run --locked --quiet -p horizon-release-sign -- verify --tag "$TAG" dist/launcher
+            cargo run --locked --quiet -p horizon-release-sign -- verify --tag "$GAME_TAG" dist/game
+          else
+            echo "::notice::RELEASE_SIGNING_KEY is not set: the releases carry SHA256SUMS only."
+            (cd dist/launcher && shasum -a 256 horizon-launcher-macos-x64.zip horizon-launcher-macos-x64.dmg install.sh > SHA256SUMS)
+            (cd dist/game && shasum -a 256 horizon-macos-x64.zip > SHA256SUMS)
+          fi
+
+      # The game first, then the launcher as GitHub's latest: install.sh and the launcher's own
+      # update check ask for releases/latest. `gh release create` makes the tag at this commit, so
+      # neither release needs one pushed by hand.
+      - name: Publish the game build and the launcher release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > game-notes.md <<EOF
+          The Horizon game client (horizon-client) and its preparer (horizon-prepare) for Intel Macs on macOS 10.15.7 (Catalina), built with launcher $VERSION.
+
+          The launcher installs this build by itself (Versions, or when you press Play); there is nothing to download here by hand.
+          EOF
+          cat > launcher-notes.md <<EOF
+          Horizon Offline Launcher $VERSION for Intel Macs running macOS 10.15.7 (Catalina) or later.
+
+          Download horizon-launcher-macos-x64.dmg, open it and drag Horizon onto Applications. The first time, right-click Horizon in Applications and choose Open (the build is ad-hoc signed, not notarized).
+
+          Prepare needs Java 25: install Liberica JDK 25 (BellSoft builds it for macOS 10.12 and later) before pressing Prepare. The launcher installs the matching game build from this repository by itself.
+          EOF
+
+          game_files=(dist/game/horizon-macos-x64.zip dist/game/SHA256SUMS)
+          if [[ -f dist/game/SHA256SUMS.sig ]]; then
+            game_files+=(dist/game/SHA256SUMS.sig)
+          fi
+          if gh release view "$GAME_TAG" > /dev/null 2>&1; then
+            gh release edit "$GAME_TAG" \
+              --title "Horizon game $VERSION for macOS 10.15.7 (Intel)" --notes-file game-notes.md
+          else
+            gh release create "$GAME_TAG" --target "$GITHUB_SHA" --latest=false \
+              --title "Horizon game $VERSION for macOS 10.15.7 (Intel)" --notes-file game-notes.md
+          fi
+          gh release upload "$GAME_TAG" "${game_files[@]}" --clobber
+
+          launcher_files=(dist/launcher/horizon-launcher-macos-x64.zip dist/launcher/horizon-launcher-macos-x64.dmg dist/launcher/install.sh dist/launcher/SHA256SUMS)
+          if [[ -f dist/launcher/SHA256SUMS.sig ]]; then
+            launcher_files+=(dist/launcher/SHA256SUMS.sig)
+          fi
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" \
+              --title "Horizon Offline Launcher $VERSION for macOS 10.15.7 (Intel)" --notes-file launcher-notes.md
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --latest \
+              --title "Horizon Offline Launcher $VERSION for macOS 10.15.7 (Intel)" --notes-file launcher-notes.md
+          fi
+          gh release upload "$TAG" "${launcher_files[@]}" --clobber

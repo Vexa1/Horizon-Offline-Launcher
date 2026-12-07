@@ -9,13 +9,15 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
-/// Game and launcher releases come from this fork (signed with its own key, release-keys.txt),
-/// never from upstream's `horizon-rust/horizon`: those would bring the account gate back.
-pub const REPO: &str = "gerdaroot/Horizon-Offline-Launcher";
+/// Game and launcher releases come from this fork, never from upstream's `horizon-rust/horizon`:
+/// those would bring the account gate back. Its releases are unsigned by default
+/// (crates/horizon-release-sign/release-keys.txt lists no key), so a download is checked against
+/// the release's SHA256SUMS.
+pub const REPO: &str = "Vexa1/Horizon-Offline-Launcher";
 /// Horizon's own repository: native mods' sources and commits this fork doesn't have come from it.
 pub const UPSTREAM_REPO: &str = "horizon-rust/horizon";
 pub const README_URL: &str =
-    "https://github.com/gerdaroot/Horizon-Offline-Launcher/blob/main/launcher/README.md";
+    "https://github.com/Vexa1/Horizon-Offline-Launcher/blob/main/launcher/README.md";
 /// The players' page on connecting an AI agent (the website's docs/agents.md).
 pub const AGENT_DOCS_URL: &str = "https://playhorizon.dev/docs/agents";
 /// This launcher's version: the release workflow sets `HORIZON_LAUNCHER_VERSION` from the
@@ -5348,32 +5350,28 @@ pub fn {f}("
         assert!(update.asset.unwrap().0.ends_with(arm));
     }
 
-    /// Every asset a launcher looks for is one the release workflows build, sign and publish.
+    /// The one macOS release workflow builds and publishes what this launcher looks for.
     #[test]
     fn platform_assets_are_published() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let read = |path: &str| fs::read_to_string(repo.join(path)).unwrap();
-        // This fork builds, signs and publishes the game in one workflow, game.yml.
-        let game_yml = read(".github/workflows/game.yml");
-        let launcher = read(".github/workflows/launcher.yml");
-        for (os, arch, game, launcher_asset) in PLATFORMS {
-            assert!(
-                game_yml.contains(&format!("asset: {game}")),
-                "game.yml builds no {game}"
-            );
-            // Signed (SHA256SUMS), then published. Windows ARM64's build may fail without holding the
-            // Nightly, so both steps name it again where they check that it was built.
-            let named = game_yml.matches(&format!("dist/{game}")).count();
-            let optional = (os, arch) == ("windows", "aarch64");
-            assert!(
-                named == 2 || (optional && named > 2),
-                "game.yml must sign and publish {game} ({os} {arch})"
-            );
-            assert!(
-                launcher.contains(&format!("asset: {launcher_asset}")),
-                "launcher.yml builds no {launcher_asset}"
-            );
+        let launcher = fs::read_to_string(repo.join(".github/workflows/launcher.yml")).unwrap();
+        // This fork releases Intel macOS only: the game and the launcher of that one entry.
+        let (_, _, game, launcher_asset) = PLATFORMS
+            .iter()
+            .find(|entry| entry.0 == "macos" && entry.1 == "x86_64")
+            .copied()
+            .expect("PLATFORMS has no macOS x86_64 entry");
+        for asset in [game, launcher_asset, "horizon-launcher-macos-x64.dmg"] {
+            assert!(launcher.contains(asset), "launcher.yml builds no {asset}");
         }
+        assert!(
+            launcher.contains("macos-15-intel"),
+            "the release is not built on Intel macOS"
+        );
+        assert!(
+            launcher.contains("MACOSX_DEPLOYMENT_TARGET"),
+            "the release does not target macOS 10.15"
+        );
     }
 
     #[test]

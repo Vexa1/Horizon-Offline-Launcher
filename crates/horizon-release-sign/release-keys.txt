@@ -1,4 +1,9 @@
-# The public keys Horizon Offline Launcher's releases are signed with (docs/security.md, "Signed updates"): one
-# base64 Ed25519 key per line. The launcher and horizon-server build these in and refuse a download no key here
-# signed. The private key exists only as the RELEASE_SIGNING_KEY secret of gerdaroot/Horizon-Offline-Launcher.
-uzGcg2Sc1fAl26IpR2jEnhbmRhXTaiTyO9eWc2cpK1E=
+# The public keys Horizon Offline Launcher's releases are signed with (docs/security.md, "Signed
+# updates"): one base64 Ed25519 key per line. The launcher and horizon-server build these in and
+# refuse a download no key here signed.
+#
+# This fork publishes unsigned releases, so it lists no key: its launcher checks a download
+# against the release's SHA256SUMS (a corrupted file is refused; a replaced one cannot be told
+# apart). To sign instead, make a key (`horizon-release-sign keygen`, or tools/ci/new_release_key.sh),
+# add its public half here, set its private half as the repository secret RELEASE_SIGNING_KEY, and
+# .github/workflows/launcher.yml signs every release. A key here makes the signature mandatory.

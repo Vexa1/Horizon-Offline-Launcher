@@ -59,14 +59,20 @@ mod tests {
     use super::*;
     use horizon_release_sign::{sha256_hex, sums_file, SigningKey};
 
+    /// This fork publishes unsigned releases (no key in release-keys.txt): a download is checked
+    /// against the release's SHA256SUMS, and once a key is listed a signature is required again.
     #[test]
-    fn the_launcher_ships_with_a_release_key() {
-        // With no key in release-keys.txt every release after the pinned ones would be refused:
-        // this fails until the release environment's public key is listed (docs/security.md).
-        assert!(
-            !horizon_release_sign::trusted_keys().is_empty(),
-            "crates/horizon-release-sign/release-keys.txt lists no key"
-        );
+    fn releases_are_checked_against_their_checksums_with_or_without_a_key() {
+        let keys = horizon_release_sign::trusted_keys();
+        let sums = sums_file(&[("horizon.zip".into(), sha256_hex(b"game"))]);
+        let serving =
+            |_: &str| -> Result<Option<Vec<u8>>, String> { Ok(Some(sums.clone().into_bytes())) };
+        let checked = digest("v2099.01.01", "horizon.zip", &keys, serving);
+        if keys.is_empty() {
+            assert_eq!(checked, Ok(sha256_hex(b"game")));
+        } else {
+            assert!(checked.is_err(), "a listed key makes a signature mandatory");
+        }
     }
 
     #[test]

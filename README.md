@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/gerdaroot/Horizon-Offline-Launcher/releases/latest/download/Horizon-Offline-Launcher-Setup.exe"><b>Download for Windows</b></a> ·
+  <a href="https://github.com/Vexa1/Horizon-Offline-Launcher/releases/latest/download/horizon-launcher-macos-x64.dmg"><b>Download for macOS</b></a> ·
   <a href="#install">Install</a> ·
   <a href="#first-run">First run</a> ·
   <a href="#faq">FAQ</a> ·
@@ -13,9 +13,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/gerdaroot/Horizon-Offline-Launcher/actions/workflows/launcher.yml"><img src="https://github.com/gerdaroot/Horizon-Offline-Launcher/actions/workflows/launcher.yml/badge.svg" alt="Build"></a>
+  <a href="https://github.com/Vexa1/Horizon-Offline-Launcher/actions/workflows/launcher.yml"><img src="https://github.com/Vexa1/Horizon-Offline-Launcher/actions/workflows/launcher.yml/badge.svg" alt="Build"></a>
   <img src="https://img.shields.io/badge/Minecraft-Java%2026.3-5D9C3F" alt="Minecraft Java 26.3">
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-2A2470" alt="Windows, Linux, macOS">
+  <img src="https://img.shields.io/badge/platform-macOS%2010.15.7%20Intel-2A2470" alt="macOS 10.15.7 on Intel">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3B2F7E" alt="MIT"></a>
 </p>
 
@@ -30,9 +30,9 @@
 - **No account is required.** Play starts the game offline under your own name, and everything works without one: mods, resource packs, shaders, instances, servers, friends. These builds have no Microsoft sign-in at all.
 - **Your own skin and cape.** Pick a skin PNG (classic or slim arms) and a cape PNG in Settings → Account: you wear them in single player and on servers that send no skin of their own.
 - **You can pick your own jar.** "Choose jar…" takes a `26.3.jar` from anywhere: TLauncher, your Downloads folder, a USB stick. Without a choice, the launcher finds it by itself in the folders of the official launcher, TLauncher, Prism, MultiMC, Modrinth, AstralRinth, ATLauncher, GDLauncher, Dawn and SKLauncher.
-- **Updates come from this repository only.** The launcher and the game update themselves from its releases, signed with its own key, so an upstream update can't bring the account requirement back.
-- **Horizon's latest fixes.** The game is built from Horizon's current Nightly with this fork's changes on top.
-- **A real Windows installer**, or one command on any system, with desktop and Start menu shortcuts.
+- **Updates come from this repository only.** The launcher and the game update themselves from its releases, so an upstream update can't bring the account requirement back.
+- **Horizon's latest fixes.** The game is built from this tree with this fork's changes on top.
+- **One .dmg for Intel Macs.** Drag Horizon into Applications, or run one command: the launcher and the game are built for macOS 10.15.7 (Catalina) and newer.
 
 Everything else works as in Horizon: mods, resource packs, instances, servers, playing with friends by invite code.
 
@@ -40,44 +40,23 @@ Everything else works as in Horizon: mods, resource packs, instances, servers, p
 
 ## Install
 
-<p align="center">
-  <a href="https://github.com/gerdaroot/Horizon-Offline-Launcher/releases/latest/download/Horizon-Offline-Launcher-Setup.exe"><img src="https://img.shields.io/badge/Download%20for%20Windows-Setup.exe-6C4AE0?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows"></a>
-</p>
+**[Download `horizon-launcher-macos-x64.dmg`](https://github.com/Vexa1/Horizon-Offline-Launcher/releases/latest/download/horizon-launcher-macos-x64.dmg)**, open it and drag **Horizon** onto **Applications**.
 
-### Windows
+The first time, right-click (or Control-click) **Horizon** in Applications, choose **Open**, then **Open** again: the build is signed ad hoc, not notarized, so Gatekeeper asks once. After that it opens normally, and its own updates don't ask again.
 
-1. **[Download `Horizon-Offline-Launcher-Setup.exe`](https://github.com/gerdaroot/Horizon-Offline-Launcher/releases/latest/download/Horizon-Offline-Launcher-Setup.exe)**.
-2. **Run it.** If Windows says "Windows protected your PC", click **More info → Run anyway** (the file just isn't code-signed).
-3. **Install → Finish.** The launcher opens by itself; its shortcuts are in the Start menu and, if you ticked it, on the desktop.
-
-No administrator rights needed: it installs for your user only, in `%LOCALAPPDATA%\Programs\HorizonOfflineLauncher`. To remove it: Settings → Apps → Horizon Offline Launcher → Uninstall. Your worlds and settings stay.
+This build is for **Intel Macs on macOS 10.15.7 (Catalina) or later**. Apple Silicon is not built here.
 
 <details>
-<summary>Without the installer: one command in PowerShell</summary>
-
-Win+X → Terminal, then:
-
-```powershell
-irm https://github.com/gerdaroot/Horizon-Offline-Launcher/releases/latest/download/install.ps1 | iex
-```
-
-It puts the launcher in the same place, with the same shortcuts.
-</details>
-
-### Linux and macOS
+<summary>Without the .dmg: one command in Terminal</summary>
 
 ```sh
-curl -fsSL https://github.com/gerdaroot/Horizon-Offline-Launcher/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/Vexa1/Horizon-Offline-Launcher/releases/latest/download/install.sh | sh
 ```
 
-Then start it with `horizon-offline-launcher`. On Linux it adds itself to the applications menu; on macOS the script installs `Horizon.app` in `~/Applications`, with the same command in `~/.local/bin`.
+It puts `Horizon.app` in `~/Applications` and `horizon-offline-launcher` in `~/.local/bin`.
+</details>
 
-**macOS 10.15.7 (Catalina):** the Intel download is built for Catalina (the installer picks
-it on Intel Macs); Apple Silicon needs macOS 11. Preparing the game needs Java 25, and
-Mojang's macOS Java 25 requires macOS 11: on Catalina install [Liberica JDK
-25](https://bell-sw.com/pages/downloads/) first (BellSoft builds it for 10.12 and later),
-then press Prepare. The launcher, the game, the CI checks and how to test on Catalina are in
-[docs/macos-catalina.md](docs/macos-catalina.md).
+Preparing the game needs Java 25, and Mojang's macOS Java 25 requires macOS 11: on Catalina install [Liberica JDK 25](https://bell-sw.com/pages/downloads/) first (BellSoft builds it for 10.12 and later), then press Prepare. How the build is made and checked is in [docs/macos-catalina.md](docs/macos-catalina.md).
 
 ## First run
 
@@ -102,7 +81,7 @@ Your offline name is changed with the player button at the top right; its skin i
 
 **Prepare says "Missing …\libraries\…" or "asks for an original Minecraft installation".** The jar alone isn't enough: the game also needs the libraries and sounds that come with it. Start version **26.3** once in your launcher (TLauncher, Prism, AstralRinth…) until the main menu, then press Prepare again with the jar on "Automatic". A jar you picked by hand takes those files from the launcher folder it is in, or from any launcher that has 26.3.
 
-**The launcher doesn't open.** It leaves `launcher-crash.txt` in `%APPDATA%\horizon-launcher` and says what to do. "Creating DXGI factory" means Windows is older than Windows 10 version 1803: update Windows. "Creating DirectX renderer" means the graphics driver is old: the launcher retries without DirectComposition by itself, and if it still doesn't open, update the driver from Intel's, NVIDIA's or AMD's site.
+**The launcher doesn't open.** macOS may have refused it: right-click Horizon in Applications, choose **Open**, then **Open** again (or allow it under System Settings → Privacy & Security). If it still doesn't open, it leaves `launcher-crash.txt` in `~/Library/Application Support/horizon-launcher` and says what to do. A Mac without a Metal-capable GPU, or a macOS virtual machine (which has no 3D acceleration), can't draw the window.
 
 **Where are my worlds?** Where the official Horizon launcher keeps them: both use the same data folder, so worlds, instances and settings are shared.
 
@@ -110,37 +89,30 @@ Your offline name is changed with the player button at the top right; its skin i
 
 ## Building from source
 
-Windows (needs [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with "Desktop development with C++"):
-
-```powershell
-git clone https://github.com/gerdaroot/Horizon-Offline-Launcher
-cd Horizon-Offline-Launcher
-powershell -ExecutionPolicy Bypass -File build.ps1
-```
-
-`build.ps1` installs Rust when it is missing, finds the Windows SDK's shader compiler `fxc.exe` on any drive, builds the launcher and installs it with shortcuts.
-
-Linux and macOS:
+On an Intel Mac with Xcode's command line tools (the launcher's Metal shaders need `xcrun metal`):
 
 ```sh
-cd launcher
-cargo build --release
+git clone https://github.com/Vexa1/Horizon-Offline-Launcher
+cd Horizon-Offline-Launcher/launcher
+MACOSX_DEPLOYMENT_TARGET=10.15 cargo build --release
+python3 ../tools/macos_compat.py check target/release/horizon-launcher --max 10.15.7 --arch x86_64
 ./target/release/horizon-launcher
 ```
 
-Linux needs `libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev` first.
+`packaging/macos/package.sh` turns that binary into `Horizon.app`, the update zip and the `.dmg`
+(it needs `dmgbuild`: `pip install dmgbuild==1.6.5`).
 
-An Intel build that must run on Catalina is built with `MACOSX_DEPLOYMENT_TARGET=10.15`
-(`cd launcher && MACOSX_DEPLOYMENT_TARGET=10.15 cargo build --release`) and checked with
-`python3 ../tools/macos_compat.py check target/release/horizon-launcher --max 10.15.7 --arch x86_64`.
-GitHub Actions builds the Intel assets on `macos-15-intel` with that target and runs that check.
+GitHub Actions does the whole release on `macos-15-intel` with `MACOSX_DEPLOYMENT_TARGET=10.15`
+whenever `main` is pushed, or by hand (Actions → launcher → Run workflow). One job builds the
+launcher and the game, checks all three binaries for macOS 10.15.7, and publishes two releases:
 
-GitHub Actions builds Windows, Linux and macOS (Apple Silicon and Intel):
+- `launcher@1.5.0` — the launcher: `Horizon.app` in `horizon-launcher-macos-x64.dmg` (to install from) and in `horizon-launcher-macos-x64.zip` (what it updates itself from), plus `install.sh`. It is the repository's latest release.
+- `v1.5.0` — the game: `horizon-macos-x64.zip` with `horizon-client` and `horizon-prepare`, which the launcher installs by itself.
 
-- A `launcher@1.5.0` tag: the launcher — on macOS `Horizon.app`, zipped for its own updates and in a `.dmg` — with the Windows installer and the install scripts. It becomes the repository's latest release.
-- The game, like Horizon, ships as Nightlies: running the `game` workflow puts this fork's client into Horizon's current Nightly files and publishes them as the `nightly` pre-release, "Nightly <date> · <commit>". The previous one stays a week as `nightly-<date>`.
-
-Both are signed with the repository's key (the `RELEASE_SIGNING_KEY` secret); launchers refuse anything else.
+The version is `launcher/Cargo.toml`'s; bump it to publish a new one. The workflow makes its tags
+and releases with its own token, so nothing has to be pushed by hand. The releases carry
+`SHA256SUMS`, which the launcher checks every download against; without a `RELEASE_SIGNING_KEY`
+secret they are unsigned (that is this fork's default).
 
 ## How it differs from Horizon
 
@@ -148,12 +120,12 @@ Both are signed with the repository's key (the `RELEASE_SIGNING_KEY` secret); la
 |---|---|---|
 | Microsoft account | required | not needed |
 | Your own skin offline | no | yes, Settings → Account |
-| Windows installer | no, a zip | yes, Setup.exe |
+| macOS installer | no | yes, a `.dmg` with `Horizon.app` |
 | Your own jar file | no, launcher folders only | yes, "Choose jar…" |
 | Launcher updates | automatic, from Horizon | automatic, from this repository |
-| The game | Horizon releases | Horizon releases with this fork's client |
+| The game | Horizon releases | a build of this tree, from this repository |
 
-The launcher's changes: `launcher/src/account.rs` (signing in is no longer required), `launcher/src/sources.rs` (`from_jar`), `launcher/src/main.rs` (the UI), `launcher/src/backend.rs` (releases from this repository). In the game: `crates/horizon-protocol/src/frame.rs` (compressed packets as vanilla reads them), `crates/horizon-client/src/skins.rs` (the offline skin). The installer: `packaging/windows/setup.iss`.
+The launcher's changes: `launcher/src/account.rs` (signing in is no longer required), `launcher/src/sources.rs` (`from_jar`), `launcher/src/main.rs` (the UI), `launcher/src/backend.rs` (releases from this repository). In the game: `crates/horizon-protocol/src/frame.rs` (compressed packets as vanilla reads them), `crates/horizon-client/src/skins.rs` (the offline skin). The macOS app and installer: `packaging/macos/package.sh`.
 
 ## Credits and license
 
@@ -166,7 +138,7 @@ The game and nearly all of the code are [Horizon](https://github.com/horizon-rus
 **Horizon Offline Launcher** — лаунчер для [Horizon](https://github.com/horizon-rust/horizon) (Minecraft: Java Edition 26.3, переписанный на Rust) без обязательного аккаунта Microsoft и с выбором своего jar.
 
 <p>
-  <a href="https://github.com/gerdaroot/Horizon-Offline-Launcher/releases/latest/download/Horizon-Offline-Launcher-Setup.exe"><b>Скачать для Windows</b></a> ·
+  <a href="https://github.com/Vexa1/Horizon-Offline-Launcher/releases/latest/download/horizon-launcher-macos-x64.dmg"><b>Скачать для macOS</b></a> ·
   <a href="#установка">Установка</a> ·
   <a href="#первый-запуск">Первый запуск</a> ·
   <a href="#вопросы">Вопросы</a> ·
@@ -180,9 +152,9 @@ The game and nearly all of the code are [Horizon](https://github.com/horizon-rus
 - **Аккаунт не нужен.** «Играть» запускает игру офлайн под вашим ником, и без аккаунта работает всё: моды, ресурс-паки, шейдеры, сборки, серверы, друзья. Входа через Microsoft в этих сборках нет вообще.
 - **Свой скин и плащ.** PNG скина (обычные или тонкие руки) и PNG плаща выбираются в «Настройки → Аккаунт»: они видны на вас в одиночной игре и на серверах, которые не дают свой скин.
 - **Можно выбрать свой jar.** Кнопка «Выбрать jar…» берёт файл `26.3.jar` откуда угодно: из TLauncher, папки «Загрузки» или с флешки. Без выбора лаунчер сам ищет его в папках официального лаунчера, TLauncher, Prism, MultiMC, Modrinth, AstralRinth, ATLauncher, GDLauncher, Dawn и SKLauncher.
-- **Обновления только из этого репозитория.** Лаунчер и игра обновляются сами из его релизов, подписанных своим ключом, поэтому официальное обновление не вернёт обязательный вход.
-- **Свежие исправления Horizon.** Игра собирается из текущего Nightly Horizon с изменениями этого форка поверх.
-- **Настоящий установщик для Windows** или одна команда на любой системе. Ярлыки на рабочем столе и в меню «Пуск» создаются сами.
+- **Обновления только из этого репозитория.** Лаунчер и игра обновляются сами из его релизов, поэтому официальное обновление не вернёт обязательный вход.
+- **Свежие исправления Horizon.** Игра собирается из этого дерева с изменениями форка.
+- **Один .dmg для Intel Mac.** Перетащите Horizon в «Программы» или выполните одну команду: лаунчер и игра собраны для macOS 10.15.7 (Catalina) и новее.
 
 Всё остальное — как в Horizon: моды, ресурс-паки, сборки, серверы, игра с друзьями по коду.
 
@@ -190,37 +162,23 @@ The game and nearly all of the code are [Horizon](https://github.com/horizon-rus
 
 ### Установка
 
-<p align="center">
-  <a href="https://github.com/gerdaroot/Horizon-Offline-Launcher/releases/latest/download/Horizon-Offline-Launcher-Setup.exe"><img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C%20%D0%B4%D0%BB%D1%8F%20Windows-Setup.exe-6C4AE0?style=for-the-badge&logo=windows&logoColor=white" alt="Скачать для Windows"></a>
-</p>
+**[Скачайте `horizon-launcher-macos-x64.dmg`](https://github.com/Vexa1/Horizon-Offline-Launcher/releases/latest/download/horizon-launcher-macos-x64.dmg)**, откройте его и перетащите **Horizon** в **Applications** («Программы»).
 
-**Windows**
+Первый раз macOS попросит подтверждение: щёлкните **Horizon** в «Программах» правой кнопкой (или с Control), выберите **«Открыть»**, затем ещё раз **«Открыть»**. Сборка подписана ad hoc, без нотаризации, поэтому Gatekeeper спрашивает один раз; дальше лаунчер открывается обычно, и его собственные обновления уже не спрашивают.
 
-1. **[Скачайте `Horizon-Offline-Launcher-Setup.exe`](https://github.com/gerdaroot/Horizon-Offline-Launcher/releases/latest/download/Horizon-Offline-Launcher-Setup.exe)**.
-2. **Запустите его.** Если Windows покажет «Windows защитила ваш компьютер», нажмите **«Подробнее» → «Выполнить в любом случае»** (файл просто не подписан сертификатом).
-3. **«Установить» → «Завершить».** Лаунчер откроется сам; ярлыки — в меню «Пуск» и, если отметили галочку, на рабочем столе.
-
-Права администратора не нужны: установка только для вашего пользователя, в `%LOCALAPPDATA%\Programs\HorizonOfflineLauncher`. Удалить: «Параметры» → «Приложения» → Horizon Offline Launcher → «Удалить». Миры и настройки останутся.
+Сборка для **Intel Mac на macOS 10.15.7 (Catalina) и новее**. Для Apple Silicon здесь ничего не собирается.
 
 <details>
-<summary>Без установщика: одна команда в PowerShell</summary>
-
-Win+X → «Терминал», затем:
-
-```powershell
-irm https://github.com/gerdaroot/Horizon-Offline-Launcher/releases/latest/download/install.ps1 | iex
-```
-
-Лаунчер встанет в то же место, с теми же ярлыками.
-</details>
-
-**Linux и macOS:**
+<summary>Без .dmg: одна команда в Терминале</summary>
 
 ```sh
-curl -fsSL https://github.com/gerdaroot/Horizon-Offline-Launcher/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/Vexa1/Horizon-Offline-Launcher/releases/latest/download/install.sh | sh
 ```
 
-После установки лаунчер запускается командой `horizon-offline-launcher`. На Linux он сам добавит себя в меню приложений; на macOS скрипт ставит `Horizon.app` в `~/Applications`, а та же команда появляется в `~/.local/bin`.
+Она ставит `Horizon.app` в `~/Applications`, а `horizon-offline-launcher` — в `~/.local/bin`.
+</details>
+
+Для подготовки игры нужна Java 25, а Java 25 от Mojang требует macOS 11: на Catalina сначала установите [Liberica JDK 25](https://bell-sw.com/pages/downloads/) (BellSoft собирает её для 10.12 и новее), затем нажмите «Подготовить». Как собирается и проверяется сборка — в [docs/macos-catalina.md](docs/macos-catalina.md).
 
 ### Первый запуск
 
@@ -231,7 +189,7 @@ curl -fsSL https://github.com/gerdaroot/Horizon-Offline-Launcher/releases/latest
 
 Ник для офлайн-игры меняется вверху справа, кнопкой с именем игрока, а его скин — в «Настройки → Аккаунт».
 
-**macOS 10.15.7 (Catalina):** сборка для Intel рассчитана на Catalina (установщик сам выбирает её на Intel Mac), для Apple Silicon нужна macOS 11. Для подготовки игры нужна Java 25, а Java 25 от Mojang требует macOS 11: на Catalina сначала установите [Liberica JDK 25](https://bell-sw.com/pages/downloads/) (BellSoft собирает её для 10.12 и новее), затем нажмите «Подготовить». Подробности и проверка — в [docs/macos-catalina.md](docs/macos-catalina.md).
+**Apple Silicon?** Здесь его нет: сборка только для Intel Mac (macOS 10.15.7 и новее).
 
 ### Вопросы
 
@@ -247,7 +205,7 @@ curl -fsSL https://github.com/gerdaroot/Horizon-Offline-Launcher/releases/latest
 
 **Prepare пишет «Missing …\libraries\…» или «нужна оригинальная установка Minecraft».** Одного jar мало: игре нужны ещё библиотеки и звуки, которые лаунчер скачивает вместе с ним. Один раз запустите версию **26.3** в своём лаунчере (TLauncher, Prism, AstralRinth…) до главного меню, потом снова нажмите Prepare с jar на «Автоматически». Выбранный вручную jar берёт эти файлы из папки лаунчера, где он лежит, или из любого лаунчера, где есть 26.3.
 
-**Лаунчер не открывается.** Он оставляет `launcher-crash.txt` в `%APPDATA%\horizon-launcher` и пишет, что делать. «Creating DXGI factory» — Windows старше Windows 10 версии 1803: обновите Windows. «Creating DirectX renderer» — старый драйвер видеокарты: лаунчер сам пробует ещё раз без DirectComposition, а если всё равно не открылся, обновите драйвер с сайта Intel, NVIDIA или AMD.
+**Лаунчер не открывается.** Возможно, его не пустил macOS: щёлкните Horizon в «Программах» правой кнопкой, выберите **«Открыть»**, затем ещё раз **«Открыть»** (или разрешите в «Системных настройках» → «Конфиденциальность и безопасность»). Если не помогло — он оставляет `launcher-crash.txt` в `~/Library/Application Support/horizon-launcher` и пишет, что делать. Без GPU с Metal (или в виртуальной машине macOS, где нет 3D-ускорения) окно не нарисуется.
 
 **Где мои миры?** Там же, где у официального лаунчера Horizon: обе программы используют одну папку данных, так что миры, сборки и настройки общие.
 
@@ -255,32 +213,29 @@ curl -fsSL https://github.com/gerdaroot/Horizon-Offline-Launcher/releases/latest
 
 ### Сборка из исходников
 
-Windows (нужны [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) с «Разработкой классических приложений на C++»):
-
-```powershell
-git clone https://github.com/gerdaroot/Horizon-Offline-Launcher
-cd Horizon-Offline-Launcher
-powershell -ExecutionPolicy Bypass -File build.ps1
-```
-
-`build.ps1` сам поставит Rust, если его нет, найдёт компилятор шейдеров `fxc.exe` из Windows SDK на любом диске, соберёт лаунчер и установит его с ярлыками.
-
-Linux и macOS:
+На Intel Mac с командными строками Xcode (шейдеры Metal лаунчера требуют `xcrun metal`):
 
 ```sh
-cd launcher
-cargo build --release
+git clone https://github.com/Vexa1/Horizon-Offline-Launcher
+cd Horizon-Offline-Launcher/launcher
+MACOSX_DEPLOYMENT_TARGET=10.15 cargo build --release
+python3 ../tools/macos_compat.py check target/release/horizon-launcher --max 10.15.7 --arch x86_64
 ./target/release/horizon-launcher
 ```
 
-На Linux перед сборкой нужны пакеты `libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev`.
+`packaging/macos/package.sh` превращает этот бинарник в `Horizon.app`, zip для самообновления и `.dmg`
+(нужен `dmgbuild`: `pip install dmgbuild==1.6.5`).
 
-GitHub Actions собирает Windows, Linux и macOS (Apple Silicon и Intel):
+GitHub Actions делает весь релиз на `macos-15-intel` с `MACOSX_DEPLOYMENT_TARGET=10.15` при каждом
+пуше в `main` или вручную (Actions → launcher → Run workflow). Одна задача собирает лаунчер и игру,
+проверяет все три бинарника на macOS 10.15.7 и публикует два релиза:
 
-- Тег `launcher@1.5.0` — лаунчер: на macOS `Horizon.app` в zip для самообновления и в `.dmg`, плюс установщик для Windows, и скрипты установки. Становится последним релизом репозитория.
-- Игра, как и у Horizon, выходит Nightly-сборками: запуск workflow `game` кладёт клиент этого форка в файлы текущего Nightly Horizon и публикует их пре-релизом `nightly`, «Nightly <дата> · <коммит>». Предыдущий хранится неделю как `nightly-<дата>`.
+- `launcher@1.5.0` — лаунчер: `Horizon.app` в `horizon-launcher-macos-x64.dmg` (для установки) и в `horizon-launcher-macos-x64.zip` (для самообновления), плюс `install.sh`. Это последний релиз репозитория.
+- `v1.5.0` — игра: `horizon-macos-x64.zip` с `horizon-client` и `horizon-prepare`, который лаунчер устанавливает сам.
 
-Оба подписываются ключом репозитория (секрет `RELEASE_SIGNING_KEY`), всё остальное лаунчеры отвергают.
+Версия берётся из `launcher/Cargo.toml`; чтобы выпустить новую, поднимите её. Теги и релизы workflow
+создаёт своим токеном, вручную ничего пушить не нужно. В релизах есть `SHA256SUMS`, с которым лаунчер
+сверяет каждую загрузку; без секрета `RELEASE_SIGNING_KEY` они не подписаны (это умолчание форка).
 
 ### Чем отличается от Horizon
 
@@ -288,12 +243,12 @@ GitHub Actions собирает Windows, Linux и macOS (Apple Silicon и Intel)
 |---|---|---|
 | Аккаунт Microsoft | обязателен | не нужен |
 | Свой скин без аккаунта | нет | да, «Настройки → Аккаунт» |
-| Установщик для Windows | нет, zip | да, Setup.exe |
+| Установщик для macOS | нет | да, `.dmg` с `Horizon.app` |
 | Свой jar-файл | нет, только папки лаунчеров | да, кнопка «Выбрать jar…» |
 | Обновление лаунчера | само, из Horizon | само, из этого репозитория |
-| Игра | релизы Horizon | релизы Horizon с клиентом этого форка |
+| Игра | релизы Horizon | сборка из этого дерева, из этого репозитория |
 
-Изменения лаунчера: `launcher/src/account.rs` (вход больше не обязателен), `launcher/src/sources.rs` (`from_jar`), `launcher/src/main.rs` (интерфейс), `launcher/src/backend.rs` (релизы из этого репозитория). В игре: `crates/horizon-protocol/src/frame.rs` (сжатые пакеты читаются как в ванилле), `crates/horizon-client/src/skins.rs` (офлайн-скин). Установщик: `packaging/windows/setup.iss`.
+Изменения лаунчера: `launcher/src/account.rs` (вход больше не обязателен), `launcher/src/sources.rs` (`from_jar`), `launcher/src/main.rs` (интерфейс), `launcher/src/backend.rs` (релизы из этого репозитория). В игре: `crates/horizon-protocol/src/frame.rs` (сжатые пакеты читаются как в ванилле), `crates/horizon-client/src/skins.rs` (офлайн-скин). Приложение и установщик для macOS: `packaging/macos/package.sh`.
 
 ### Благодарности и лицензия
 
