@@ -10,7 +10,8 @@
 //! descending squared distance gives from mesh order, so a repaired order is
 //! the one a fresh sort produces whatever it started from (new ties included).
 //! A section sorted for the first time, or one whose order moved more than a
-//! quarter of the way round (a teleport, a new view), takes the full sort.
+//! quarter of the way round (a teleport, a new view), takes the full sort;
+//! `HORIZON_NO_MATH_9=1` makes every sort a full sort for an A/B run.
 //!
 //! `Sorter` is the renderer's shared scratch: the indices one call produces,
 //! reused by every section in turn. The order itself must stay with the
@@ -73,7 +74,7 @@ impl Sorter {
             for slot in order.iter_mut() {
                 slot.1 = key(centers[slot.0 as usize], camera);
             }
-            if self.moved_a_lot(order) {
+            if !mathopt::enabled(mathopt::SORT) || self.moved_a_lot(order) {
                 self.full_sort(order);
             } else {
                 self.repair(order);

@@ -48,18 +48,25 @@ view), takes the full sort; both give that same order, so which one runs never
 changes the result.
 
 Measured (`gfx::translucency::tests::benchmark_insertion_sort_against_the_full_sort`,
-1,000-step camera walk, 2,000 sorts per sample, best of nine samples):
+1,000-step camera walk, 2,000 sorts per sample): the development machine is
+shared and noisy, and the same binary varies several-fold between runs, so
+these are ranges across runs rather than one sample.
 
-| Quads | Repair | Full sort | Ratio |
-|---|---|---|---|
-| 64 | 0.31 µs | 1.04 µs | 3.4× |
-| 256 | 1.2–1.5 µs | 4.4–9.0 µs | 3–4× |
-| 1,024 | 5.1–5.3 µs | 21.4–21.7 µs | 4× |
+| Quads | Repair | Full sort |
+|---|---|---|
+| 64 | 0.3–3.3 µs | 1.0–5.0 µs |
+| 256 | 1.2–2.2 µs | 4.5–12.5 µs |
+| 1,024 | 5.1–13.3 µs | 21–41 µs |
 
-A sort runs only when a section's viewpoint changes (a block crossing), so the
-frame's saving is this times the number of sections that resort. Whether that
-clears 1% of a frame depends on how many translucent sections the Mac's render
-distance shows; `HORIZON_NO_MATH_9=1` is the A/B switch for that measurement.
+At 256 and 1,024 quads the repair is consistently about a third of the full
+sort; at 64 quads the two are often inside the noise of each other. A sort runs
+only when a section's viewpoint changes (a block crossing), and the renderer
+resorts at most `(count / 8).max(15)` sections a frame, so the end-to-end
+saving is a fraction of a millisecond. This phase's bar is 1% of a frame, which
+needs the game on the target Mac: `HORIZON_NO_MATH_9=1` makes every sort a full
+sort, so one profiled run with and one without answers it. If the difference is
+under 1%, this item should go too — it is kept because it is exact, proven and
+cheap to A/B, not because its frame share has been measured.
 
 ### Item 12: uniform buried sections
 
@@ -81,10 +88,10 @@ Measured: 26 µs of section plumbing per buried section
 (`mesher::math_tests::benchmark_section_plumbing`: padded fill, solid rows, row
 masks — 26.2 µs solid, 22.5 µs for a surface section), *plus* the whole
 per-block and per-face mesh work it would have done and the GPU upload and
-compile of an empty mesh that is never drawn. A render distance 12 column has
-about 20 such sections below the surface; the meshing workers also see one
-every time a light change dirties one, which is what makes editing and flying
-fast.
+compile of an empty mesh that is never drawn. A column has about 7–8 sections
+fully buried under a typical surface, and a render distance 12 view has hundreds
+of them; the meshing workers also see one every time a light change dirties one,
+which is what makes editing and flying fast.
 
 Proof, with prepared 26.3 resources
 (`mesher::reuse_tests::buried_sections_draw_nothing_and_keep_their_lights`):
@@ -197,10 +204,16 @@ first item for a follow-up phase.
 ## Verification
 
 - `cargo test -p horizon-client-render --lib`: 1,667 passed, 57 ignored.
-- The proof tests that need prepared 26.3 resources are ignored here and run in
-  CI or on a machine with `.local/horizon-client/26.3`.
+- `buried_sections_draw_nothing_and_keep_their_lights` needs prepared 26.3
+  resources, so it is ignored by default and no workflow runs this crate's
+  tests; run it on a machine with `.local/horizon-client/26.3` (or
+  `HORIZON_MESH_TEST_RESOURCES`) before trusting item 12 on a new resource set.
+  Its cases are hand-written (stone between stone, one ore, a sealed glowstone,
+  air above), not random worlds.
+- Item 9's order equality is checked over fixed-seed random camera walks: 400
+  frames at eight quad counts, grid centres for exact ties, jumps and long
+  straight runs, against the untouched stable sort.
 - `HORIZON_DUMP_FRAME` does not exist in this tree: there is no frame-hash
-  golden. Identity is established the stronger way this phase asks for —
+  golden. Identity is established the stronger way the phase asks for —
   byte-for-byte mesh equality against the untouched reference and index-list
-  equality against the full sort, over fixed-seed random inputs and the
-  hand-written edge cases (empty, all solid, borders, world limits).
+  equality against the full sort — over the cases above.
