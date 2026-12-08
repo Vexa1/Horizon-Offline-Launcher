@@ -103,11 +103,12 @@ fn flight_seconds() -> f64 {
     })
 }
 
-/// A flight length a variable asks for: seconds from 1 to 600.
+/// A flight length a variable asks for: seconds from 1 to 300, half the
+/// reply timeout, so a slow load of a long flight still answers.
 fn parse_seconds(value: Option<&str>) -> Option<f64> {
     value
         .and_then(|s| s.trim().parse::<f64>().ok())
-        .filter(|s| (1.0..=600.0).contains(s))
+        .filter(|s| (1.0..=300.0).contains(s))
 }
 
 fn parse_distances(value: Option<&str>) -> Vec<Option<u32>> {
@@ -737,7 +738,7 @@ mod tests {
         assert_eq!(parse_seconds(Some("60")), Some(60.0));
         assert_eq!(parse_seconds(Some(" 2.5 ")), Some(2.5));
         assert_eq!(parse_seconds(Some("0")), None);
-        assert_eq!(parse_seconds(Some("601")), None);
+        assert_eq!(parse_seconds(Some("301")), None);
         assert_eq!(parse_seconds(Some("a minute")), None);
         assert_eq!(parse_seconds(None), None);
     }

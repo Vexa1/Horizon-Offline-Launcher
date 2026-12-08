@@ -241,7 +241,7 @@ jobs:
 
           HORIZON_PROFILE=1 logs every 2 s: average FPS, the 1% and 0.1% lows, frame-time percentiles, draw calls, triangles, vertices, bytes uploaded, allocations a frame, resident memory and the slowest phases of a frame. HORIZON_PROFILE_SECS sets the interval (0.5 to 60 s).
 
-          HORIZON_BENCH=1 runs the game's fixed benchmark: world seed 1234, four scripted flights at render distances 4, 8 and 12, a minute each, then a summary. It writes a report, a one-row-a-scene summary CSV and a frame-time CSV to benchmarks/ in the game folder. HORIZON_BENCH_DISTANCES and HORIZON_BENCH_SECONDS pick a shorter run. On macOS, launchctl setenv HORIZON_PROFILE 1 (or HORIZON_BENCH) reaches a game the launcher starts; launchctl unsetenv turns it off.
+          HORIZON_BENCH=1 runs the game's fixed benchmark: world seed 1234, four scripted flights at render distances 4, 8 and 12, a minute each, then a summary. It writes a report, a one-row-a-scene summary CSV and a frame-time CSV to benchmarks/ in the game folder. HORIZON_BENCH_DISTANCES and HORIZON_BENCH_SECONDS pick a shorter run. On macOS, launchctl setenv HORIZON_PROFILE 1 (or HORIZON_BENCH) reaches a game the launcher starts once the launcher is reopened (it passes the environment it was started with); launchctl unsetenv turns it off.
 
           Both are off by default and change nothing when unset: the profiler costs one relaxed load a frame, and the benchmark only runs when asked for.
           EOF

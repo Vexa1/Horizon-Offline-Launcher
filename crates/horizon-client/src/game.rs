@@ -912,11 +912,7 @@ impl Options {
         if o.benchmark.is_none()
             && crate::benchmark::requested(std::env::var("HORIZON_BENCH").ok().as_deref())
         {
-            if o.world.is_none()
-                && o.server.is_none()
-                && o.quick_play.is_none()
-                && o.dedicated.is_none()
-                && !o.headless
+            if o.server.is_none() && o.quick_play.is_none() && o.dedicated.is_none() && !o.headless
             {
                 o.benchmark = Some("standard".to_owned());
                 log::info!("Horizon: HORIZON_BENCH asks for the benchmark, running it");
