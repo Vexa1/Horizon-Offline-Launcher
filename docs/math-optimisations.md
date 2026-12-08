@@ -60,9 +60,10 @@ these are ranges across runs rather than one sample.
 
 At 256 and 1,024 quads the repair is consistently about a third of the full
 sort; at 64 quads the two are often inside the noise of each other. A sort runs
-only when a section's viewpoint changes (a block crossing), and the renderer
-resorts at most `(count / 8).max(15)` sections a frame, so the end-to-end
-saving is a fraction of a millisecond. This phase's bar is 1% of a frame, which
+only when a section's viewpoint changes (a block crossing); the renderer
+resorts every section within two of the camera each frame plus a rotating
+eighth of the rest (at least 15), so the end-to-end saving is a fraction of a
+millisecond. This phase's bar is 1% of a frame, which
 needs the game on the target Mac: `HORIZON_NO_MATH_9=1` makes every sort a full
 sort, so one profiled run with and one without answers it. If the difference is
 under 1%, this item should go too — it is kept because it is exact, proven and
@@ -70,19 +71,27 @@ cheap to A/B, not because its frame share has been measured.
 
 ### Item 12: uniform buried sections
 
-A section whose every block is a plain culled cube — each of its six occlusion
-faces is the full block, it has no block entity, no emission and no fluid, and
-the active resource set's model has a cull face on every quad — draws nothing
-when its six face neighbours are full faces too. `Mesher::uniform_buried`
-checks exactly that, for whole uniform sections (the common shape underground),
-and returns an empty mesh without filling the padded buffer, building the
-lighting rows or walking the blocks. Neighbours are resolved through
-`Chunk::section_at`, the same lookup `Padded::fill` uses, so the decision and
-the fill cannot disagree: a missing neighbour column is no obstacle (the padded
-buffer continues this column's edge, which is the same opaque state), while a
-column end reads air and declines. A pack model with an unculled quad makes
-`ModelCatalog::plain_culled_cube` false and turns the whole shortcut off, and so
-does any other block state in the section (one ore, one glowstone).
+A section draws nothing when every block in it is a plain culled cube — each of
+its six occlusion faces is the full block, it has no block entity, no emission
+and no fluid, and the active resource set's model has a cull face on every quad
+— and every cell of its six facing neighbour layers is a full face too. Then
+every face between two blocks is culled, there is no open cell (so no visible
+face and a zero VisGraph), and there is no block entity, fluid or light to
+record. `Mesher::buried_section` checks exactly that and returns an empty mesh
+without filling the padded buffer, building the lighting rows or walking the
+blocks. Mixed sections qualify as long as every state in them does (stone with
+ore, several deepslate variants), which is what most underground sections are;
+one glowstone or a chest falls through to the full mesher.
+
+The section's palette answers the block check without reading its 4,096 cells
+(the global palette, where the stored ids are the states, is read cell by cell),
+and each neighbour layer is 256 lookups (one, if that section is uniform).
+Neighbour layers are resolved through `Chunk::section_at`, the same lookup
+`Padded::fill` uses, so the decision and the fill cannot disagree: a missing
+neighbour column is no obstacle (the padded buffer continues this column's edge
+column, and this section's own blocks are buried cubes), while a column end
+reads air and declines. A pack model with an unculled quad makes
+`ModelCatalog::plain_culled_cube` false and turns the whole shortcut off.
 
 Measured: 26 µs of section plumbing per buried section
 (`mesher::math_tests::benchmark_section_plumbing`: padded fill, solid rows, row
@@ -97,9 +106,10 @@ Proof, with prepared 26.3 resources
 (`mesher::reuse_tests::buried_sections_draw_nothing_and_keep_their_lights`):
 a stone section between stone sections returns an empty mesh with no lights,
 no block entities and no visible face from the shortcut *and* from the full
-path; one coal ore makes the shortcut decline while the full path is still
-empty; a glowstone sealed in the stone draws no face but still records its light
-entry; and air above turns the shortcut off and draws the top faces.
+path; stone with one coal ore is still taken, with the same empty mesh; one
+hole in a facing layer or air above makes the shortcut decline and the face is
+drawn; and a glowstone sealed in the stone draws no face but still records its
+light entry.
 
 ## Reverted: item 3, set-bit rows in the mesher
 
