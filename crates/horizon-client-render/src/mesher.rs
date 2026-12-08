@@ -587,124 +587,17 @@ fn visibility_rows(open: &[u16; 256]) -> u64 {
 }
 #[cfg(test)]
 mod math_tests {
-    //! Item 3's row masks and the `HORIZON_VERIFY_MATH` comparison itself.
+    //! What item 12 skips: the section plumbing a buried section no longer
+    //! pays for.
     use super::*;
 
-    fn state(x: u32) -> u32 {
-        let mut s = x;
-        s ^= s << 13;
-        s ^= s >> 7;
-        s ^= s << 17;
-        s
-    }
-
-    /// What `non_air_rows` must say: block `[x, y, z]` is not air, in the
-    /// mesher's own order (`y << 4 | z` rows, x ascending).
-    fn reference(own: &[u32; 4096]) -> Vec<u16> {
-        (0..256)
-            .map(|row| {
-                let (y, z) = (row >> 4, row & 15);
-                (0..16).fold(0u16, |bits, x| {
-                    bits | u16::from(own[(y << 8 | z << 4 | x) as usize] != 0) << x
-                })
-            })
-            .collect()
-    }
-
-    #[test]
-    fn non_air_rows_match_a_cell_scan() {
-        let mut own = Box::new([0u32; 4096]);
-        let mut out = Vec::new();
-        // All air, all solid, and one block in each of the eight corners.
-        for case in 0..11u32 {
-            own.fill(0);
-            match case {
-                1 => own.fill(7),
-                n if n >= 3 => {
-                    let corner = n - 3;
-                    let (x, y, z) = (corner & 1, corner >> 2 & 1, corner >> 1 & 1);
-                    own[((y * 16 + z) * 16 + x) as usize] = 3;
-                }
-                _ => {}
-            }
-            non_air_rows(&own, &mut out);
-            assert_eq!(out, reference(&own), "case {case}");
-        }
-        // Fixed-seed random sections, from a handful of blocks to nearly full.
-        let mut seed = 0x1234_5678_9ABC_DEF0u64;
-        for _ in 0..40 {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-            let density = (seed >> 33) % 4097;
-            for cell in own.iter_mut() {
-                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-                let r = seed >> 32;
-                *cell = u32::from(r % 4096 < density).wrapping_mul(1 + (r & 31) as u32);
-            }
-            non_air_rows(&own, &mut out);
-            assert_eq!(out, reference(&own));
-        }
-    }
-
-    #[test]
-    fn every_set_bit_is_a_non_air_cell() {
-        let own: [u32; 4096] = std::array::from_fn(|i| state(i as u32) & 1);
-        let mut out = Vec::new();
-        non_air_rows(&own, &mut out);
-        for (row, &bits) in out.iter().enumerate() {
-            for x in 0..16 {
-                let cell = (row >> 4) << 8 | (row & 15) << 4 | x;
-                assert_eq!(bits >> x & 1 != 0, own[cell as usize] != 0);
-            }
-        }
-    }
-
-    fn mesh_with(color: u32) -> SectionMesh {
-        let mut mesh = SectionMesh::default();
-        for i in 0..4u32 {
-            mesh.solid.push(TerrainVertex::new(
-                [i as f32, 0.0, 0.0],
-                [0.0, 0.0],
-                0,
-                color,
-                0,
-            ));
-        }
-        mesh
-    }
-
-    #[test]
-    fn the_runtime_check_sees_every_field_it_compares() {
-        let base = mesh_with(0xFF_FFFF);
-        assert_eq!(mesh_difference(&base, &base), None);
-        for change in 0..6 {
-            let mut other = mesh_with(0xFF_FFFF);
-            match change {
-                0 => other.solid[1].color ^= 0x100,
-                1 => other.translucent.push(base.solid[0]),
-                2 => other.block_entities.push(([0; 3], 1)),
-                3 => other.lights.push(([0; 3], 1)),
-                4 => other.sprite_layers.push(9),
-                _ => other.visibility ^= 1,
-            }
-            assert!(mesh_difference(&base, &other).is_some(), "change {change}");
-            assert!(
-                mesh_difference(&other, &base).is_some(),
-                "change {change} reversed"
-            );
-        }
-        let mut other = mesh_with(0xFF_FFFF);
-        other.solid_tints = vec![packed::WHITE; 1];
-        assert!(mesh_difference(&base, &other).is_some());
-    }
-
-    /// An opt-in timing of the rows and the section plumbing item 12 skips.
-    /// It measures only the skeleton either side shares (the per-cell body is
-    /// the full mesher's, which needs prepared resources): the mask build, the
-    /// air and hidden checks, and how much of the 4,096-cell walk is skipped.
+    /// An opt-in timing of that plumbing: the padded fill, the solid rows and
+    /// the row masks. The per-block body item 12 also skips is the full
+    /// mesher's, which needs prepared resources.
     #[test]
     #[ignore = "opt-in microbenchmark; run with --nocapture --test-threads=1"]
-    fn benchmark_rows_and_buried_plumbing() {
-        for (name, density) in [("buried", 4096u32), ("surface", 2048), ("sparse", 200)] {
+    fn benchmark_section_plumbing() {
+        for (name, density) in [("solid", 4096u32), ("surface", 2048), ("sparse", 200)] {
             let mut chunk = Chunk::empty(0, 0);
             for i in 0..density {
                 chunk.set(
@@ -719,57 +612,21 @@ mod math_tests {
             let mut own = Box::new([0; 4096]);
             let mut pad = Padded::default();
             let mut bits = Vec::new();
-            let mut non_air = Vec::new();
             let palette = [false, true];
             // Warm up.
             for _ in 0..64 {
                 pad.fill(&region, 0, &mut own);
                 solid_rows(&pad, &palette, &mut bits);
-                non_air_rows(&own, &mut non_air);
             }
-            for rows in [false, true] {
-                let start = std::time::Instant::now();
-                let mut cells = 0u64;
-                for _ in 0..2000 {
-                    pad.fill(std::hint::black_box(&region), 0, &mut own);
-                    solid_rows(&pad, &palette, &mut bits);
-                    if rows {
-                        non_air_rows(&own, &mut non_air);
-                    }
-                    let opaque = &bits;
-                    let (_open, hidden) = row_masks(opaque);
-                    let mut sum = 0u64;
-                    for y in 0..16 {
-                        for z in 0..16 {
-                            let row = pi(0, y, z);
-                            let mut active = if rows {
-                                non_air[(y * 16 + z) as usize] & !hidden[(y * 16 + z) as usize]
-                            } else {
-                                u16::MAX
-                            };
-                            while active != 0 {
-                                let x = active.trailing_zeros();
-                                active &= active - 1;
-                                let cell = row + x as usize;
-                                if pad.blocks[cell] == 0 {
-                                    continue;
-                                }
-                                if hidden[(y * 16 + z) as usize] >> x & 1 != 0 {
-                                    continue;
-                                }
-                                sum += u64::from(pad.blocks[cell]);
-                                cells += 1;
-                            }
-                        }
-                    }
-                    std::hint::black_box((sum, opaque));
-                }
-                let us = start.elapsed().as_secs_f64() * 1e6 / 2000.0;
-                println!(
-                    "{{\"section\":\"{name}\",\"rows\":{rows},\"us_per_section\":{us:.2},\"cells\":{}}}",
-                    cells / 2000
-                );
+            let start = std::time::Instant::now();
+            for _ in 0..2000 {
+                pad.fill(std::hint::black_box(&region), 0, &mut own);
+                solid_rows(&pad, &palette, &mut bits);
+                let (open, hidden) = row_masks(&bits);
+                std::hint::black_box((open, hidden));
             }
+            let us = start.elapsed().as_secs_f64() * 1e6 / 2000.0;
+            println!("{{\"section\":\"{name}\",\"us_per_section\":{us:.2}}}");
         }
     }
 }
@@ -1398,88 +1255,6 @@ pub struct MeshScratch {
     /// Per padded row (`pi(-B, y, z) / P`), bit `x + B` set where the block
     /// is `isSolidRender` (`MeshTables::solid`).
     solid_rows: Vec<u32>,
-    /// Per inner row (`y << 4 | z`), bit `x` set where the block is not air:
-    /// the cells the mesher looks at (`non_air_rows`).
-    non_air: Vec<u16>,
-}
-/// The first difference between two meshes' drawable content, for
-/// `HORIZON_VERIFY_MATH`: the same geometry bytes, block entities, lights,
-/// sprite layers, tint list and VisGraph, or what differs first.
-fn mesh_difference(a: &SectionMesh, b: &SectionMesh) -> Option<String> {
-    let sizes = |m: &SectionMesh| {
-        (
-            m.solid.len(),
-            m.translucent.len(),
-            m.block_entities.len(),
-            m.lights.len(),
-            m.sprite_layers.len(),
-        )
-    };
-    if sizes(a) != sizes(b) {
-        return Some(format!("mesh sizes {:?} vs {:?}", sizes(a), sizes(b)));
-    }
-    for (name, x, y) in [
-        (
-            "solid",
-            bytemuck::cast_slice::<TerrainVertex, u8>(&a.solid),
-            bytemuck::cast_slice::<TerrainVertex, u8>(&b.solid),
-        ),
-        (
-            "translucent",
-            bytemuck::cast_slice::<TerrainVertex, u8>(&a.translucent),
-            bytemuck::cast_slice::<TerrainVertex, u8>(&b.translucent),
-        ),
-    ] {
-        if x != y {
-            let vertex = x.iter().zip(y).position(|(p, q)| p != q).unwrap_or(0)
-                / std::mem::size_of::<TerrainVertex>();
-            return Some(format!("{name} vertex {vertex} differs"));
-        }
-    }
-    if a.block_entities != b.block_entities {
-        return Some("block entities differ".into());
-    }
-    if a.lights != b.lights {
-        return Some("lights differ".into());
-    }
-    if a.sprite_layers != b.sprite_layers {
-        return Some(format!(
-            "sprite layers {:?} vs {:?}",
-            a.sprite_layers, b.sprite_layers
-        ));
-    }
-    if a.solid_tints != b.solid_tints {
-        return Some("quad tints differ".into());
-    }
-    if a.visibility != b.visibility {
-        return Some(format!(
-            "visibility {:x} vs {:x}",
-            a.visibility, b.visibility
-        ));
-    }
-    let bounds = |m: &SectionMesh| {
-        m.bounds
-            .map(|[lo, hi]| [lo, hi].map(|v| v.to_array().map(f32::to_bits)))
-    };
-    if bounds(a) != bounds(b) {
-        return Some("bounds differ".into());
-    }
-    None
-}
-/// Fills `out` with one bit per block of each inner row (`y << 4 | z`, bit
-/// `x`), set where the block is not air, in the mesher's own cell order: row
-/// by row, x ascending within a row. Air is state 0, and a row of air is then
-/// one compare rather than sixteen.
-fn non_air_rows(own: &[u32; 4096], out: &mut Vec<u16>) {
-    out.clear();
-    out.reserve(256);
-    for row in own.as_chunks::<16>().0 {
-        let mut bits = 0u16;
-        for (x, &id) in row.iter().enumerate() {
-            bits |= u16::from(id != 0) << x;
-        }
-        out.push(bits);
-    }
 }
 /// Fills `rows` with the padded section's `isSolidRender` blocks, one bit each (`MeshScratch::solid_rows`).
 fn solid_rows(pad: &Padded, solid: &[bool], rows: &mut Vec<u32>) {
@@ -1893,11 +1668,8 @@ impl Mesher<'_> {
     /// rather than allocated per section.
     ///
     /// Item 12 (`mathopt::BURIED`) stops before any of that for a section the
-    /// mesher would find nothing to draw in; `HORIZON_VERIFY_MATH` runs the
-    /// full path over such a section instead and reports anything it draws,
-    /// and runs item 3's reference over every other section (every cell of
-    /// every row, air and hidden ones included) and compares the meshes byte
-    /// for byte.
+    /// mesher would find nothing to draw in; `HORIZON_VERIFY_MATH=1` runs the
+    /// full path over such a section instead and reports anything it draws.
     pub fn mesh_reusing(
         &mut self,
         region: &[[Option<&Chunk>; 3]; 3],
@@ -1907,62 +1679,42 @@ impl Mesher<'_> {
     ) -> SectionMesh {
         let buried = mathopt::enabled(mathopt::BURIED)
             && self.uniform_buried(region, region[1][1].expect("centre chunk"), sy);
-        if buried {
-            if !mathopt::verify_section(mathopt::BURIED) {
-                let mut out = out;
-                out.clear();
-                // What `visibility_rows` says of a section without an open cell.
-                out.visibility = 0;
-                return out;
-            }
-            // The reference is the full path, which must find nothing to draw,
-            // or the fast path would have dropped a mesh.
-            let mut out = self.mesh_reusing_rows(
-                region,
-                sy,
-                out,
-                scratch,
-                mathopt::enabled(mathopt::ROWS),
-            );
-            out.finish_sprite_layers();
-            let drawn = out.solid.len() + out.translucent.len();
-            if drawn != 0 || !out.block_entities.is_empty() || !out.lights.is_empty() {
-                crate::math_mismatch!(
-                    mathopt::BURIED,
-                    "{drawn} vertices, {} block entities and {} lights where the fast path saw none",
-                    out.block_entities.len(),
-                    out.lights.len()
-                );
-            }
+        if buried && !mathopt::verify_section(mathopt::BURIED) {
+            let mut out = out;
+            out.clear();
+            // What `visibility_rows` says of a section without an open cell.
+            out.visibility = 0;
             return out;
         }
-        let mut out =
-            self.mesh_reusing_rows(region, sy, out, scratch, mathopt::enabled(mathopt::ROWS));
+        let mut out = self.mesh_reusing_rows(region, sy, out, scratch);
         out.finish_sprite_layers();
-        if mathopt::verify_section(mathopt::ROWS) {
-            let mut reference = self.mesh_reusing_rows(
-                region,
-                sy,
-                SectionMesh::default(),
-                &mut MeshScratch::default(),
-                false,
-            );
-            reference.finish_sprite_layers();
-            if let Some(what) = mesh_difference(&out, &reference) {
-                crate::math_mismatch!(mathopt::ROWS, "{what}");
+        if buried {
+            // The full path ran: there must be nothing to draw, or the fast
+            // path would have dropped it.
+            let drawn = out.solid.len() + out.translucent.len();
+            if drawn != 0
+                || !out.block_entities.is_empty()
+                || !out.lights.is_empty()
+                || out.visibility != 0
+            {
+                crate::math_mismatch!(
+                    mathopt::BURIED,
+                    "{drawn} vertices, {} block entities, {} lights and visibility {:x} where the fast path saw none",
+                    out.block_entities.len(),
+                    out.lights.len(),
+                    out.visibility
+                );
             }
         }
         out
     }
-    /// [`Mesher::mesh_reusing`] with item 3's set-bit rows chosen by `rows`;
-    /// `false` is the reference: every cell of every row, as before.
+    /// The meshing proper: one section, every block of it.
     fn mesh_reusing_rows(
         &mut self,
         region: &[[Option<&Chunk>; 3]; 3],
         sy: i32,
         mut out: SectionMesh,
         scratch: &mut MeshScratch,
-        rows: bool,
     ) -> SectionMesh {
         out.clear();
         let center = region[1][1].expect("centre chunk");
@@ -1972,10 +1724,6 @@ impl Mesher<'_> {
         }
         let own = scratch.own.get_or_insert_with(|| Box::new([0; 4096]));
         scratch.padded.fill(region, sy, own);
-        if rows {
-            non_air_rows(own, &mut scratch.non_air);
-        }
-        let non_air: &[u16] = &scratch.non_air;
         let pad = &scratch.padded;
         solid_rows(pad, &self.tables.solid, &mut scratch.solid_rows);
         let opaque = &scratch.solid_rows;
@@ -2003,21 +1751,7 @@ impl Mesher<'_> {
                 // The padded index of the row's x = 0 cell: `pi(x, y, z)` is
                 // `row + x` and a neighbour adds `OFFSETS[d]`.
                 let row = pi(0, y, z);
-                // Item 3: the row's non-air blocks that are not fully
-                // surrounded (`hidden`), lowest bit first: x ascending, the
-                // order the reference's `0..16` visits every cell in. The
-                // body below is the reference's, unchanged: the only cells it
-                // can tell apart from the reference's are ones that `continue`
-                // at the air and `hidden` tests.
-                let mut active = if rows {
-                    non_air[(y * 16 + z) as usize] & !hidden[(y * 16 + z) as usize]
-                } else {
-                    u16::MAX
-                };
-                while active != 0 {
-                    let x = active.trailing_zeros();
-                    active &= active - 1;
-                    let x = x as i32;
+                for x in 0..16 {
                     let cell = row + x as usize;
                     let id = pad.blocks[cell];
                     if id == 0 {
@@ -2194,36 +1928,24 @@ impl Mesher<'_> {
         }
         let base_y = center.min_y() + sy * 16;
         // Direction order as `DIRECTIONS`: down, up, north (-z), south (+z),
-        // west (-x), east (+x).
-        const STEPS: [(usize, i32, i32); 6] = [
-            (0, 0, 0),
-            (1, 0, 0),
-            (2, 0, -1),
-            (3, 0, 1),
-            (4, -1, 0),
-            (5, 1, 0),
+        // west (-x), east (+x). `section_at` is how `Padded::fill` resolves a
+        // block outside this section, so it is asked here too: a missing
+        // column continues this column's edge (`continue`, and the edge is
+        // this uniform state), while the column's own ends read air (`false`).
+        const NEIGHBOURS: [(u8, i32, i32, i32); 6] = [
+            (0, 0, -1, 0),
+            (1, 0, 1, 0),
+            (2, 0, 0, -1),
+            (3, 0, 0, 1),
+            (4, -1, 0, 0),
+            (5, 1, 0, 0),
         ];
-        for (d, dx, dz) in STEPS {
-            let opposite = DIRECTIONS[d].2;
-            let other = if d < 2 {
-                // Above and below this column: the same chunk's sections.
-                let index = if d == 0 {
-                    sy.checked_sub(1)
-                } else {
-                    Some(sy + 1)
-                };
-                index
-                    .and_then(|index| center.sections.get(index as usize))
-                    .map(|section| &**section)
-            } else {
-                match region[(dz + 1) as usize][(dx + 1) as usize] {
-                    None => continue,
-                    Some(chunk) => chunk.section_at(base_y).ok(),
-                }
+        for (d, dx, dy, dz) in NEIGHBOURS {
+            let opposite = DIRECTIONS[d as usize].2;
+            let Some(chunk) = region[(dz + 1) as usize][(dx + 1) as usize] else {
+                continue;
             };
-            let Some(other) = other else {
-                // Past the column's ends: `Padded::fill` reads air there, so
-                // these faces show.
+            let Ok(other) = chunk.section_at(base_y + dy * 16) else {
                 return false;
             };
             if other.blocks.palette_len() != 1 {

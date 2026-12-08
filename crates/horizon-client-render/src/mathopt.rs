@@ -1,8 +1,8 @@
 //! Phase 4b's exact-arithmetic items: switches and their runtime check.
 //!
 //! `HORIZON_NO_MATH_<n>=1` turns item `n` off, so a run with and a run
-//! without it can be compared on one machine (`3` is the mesher's set-bit
-//! rows, `9` the translucent insertion sort, `12` whole buried sections).
+//! without it can be compared on one machine (`9` is the translucent
+//! insertion sort, `12` whole buried sections).
 //! With `HORIZON_VERIFY_MATH=1` the item's reference runs beside it and any
 //! difference is logged as `MISMATCH <item> <details>`; each item's check
 //! covers its first [`VERIFY_SECTIONS`] runs (a busy mesher cannot use up the
@@ -17,8 +17,6 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-/// Set-bit rows in the section mesher (`mesher::non_air_rows`).
-pub const ROWS: u8 = 3;
 /// Insertion sort of a section's translucent quads (`gfx::translucency`).
 pub const SORT: u8 = 9;
 /// Whole sections with nothing to draw (`Mesher::uniform_buried`).
@@ -26,7 +24,7 @@ pub const BURIED: u8 = 12;
 
 /// The items this build has. Listing them turns each one's switch on the
 /// command line into an assertion that it exists.
-const ITEMS: [u8; 3] = [ROWS, SORT, BURIED];
+const ITEMS: [u8; 2] = [SORT, BURIED];
 
 /// How many meshes and sorts the runtime check looks at before it stops and
 /// says so (each checked one costs its reference run too).
@@ -35,7 +33,6 @@ pub const VERIFY_SECTIONS: u64 = 2000;
 /// The item's name for logs.
 pub fn name(item: u8) -> &'static str {
     match item {
-        ROWS => "3 mesher-set-bit-rows",
         SORT => "9 translucent-insertion-sort",
         BURIED => "12 uniform-buried-sections",
         _ => "unknown",

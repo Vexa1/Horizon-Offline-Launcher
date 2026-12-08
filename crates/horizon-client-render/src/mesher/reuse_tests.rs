@@ -545,12 +545,18 @@ fn uniform_section_chunk(state: u32, index: usize) -> Chunk {
     chunk
 }
 
-/// Item 3's rows and item 12's shortcut against the reference mesher, over a
-/// large set of fixed-seed sections: the same bytes, or the difference is
-/// printed and the test fails.
+/// The nine chunks around the meshed column, centre at `chunks[4]`.
+fn region_of(chunks: &[Chunk]) -> [[Option<&Chunk>; 3]; 3] {
+    std::array::from_fn(|z| std::array::from_fn(|x| Some(&chunks[z * 3 + x])))
+}
+
+/// Item 12 with prepared resources: a section the shortcut takes draws
+/// nothing in the full mesher either, a section it declines is the same, and
+/// a light sealed inside stone is still recorded (which is why no cell may be
+/// skipped before that bookkeeping).
 #[test]
 #[ignore = "requires prepared 26.3 resources (HORIZON_MESH_TEST_RESOURCES or .local/horizon-client/26.3)"]
-fn set_bit_rows_and_buried_sections_match_the_reference_mesher() {
+fn buried_sections_draw_nothing_and_keep_their_lights() {
     let root = std::env::var_os("HORIZON_MESH_TEST_RESOURCES")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
@@ -581,140 +587,101 @@ fn set_bit_rows_and_buried_sections_match_the_reference_mesher() {
         translucent_layers: &[],
         leaf_culling: LeafCullingMode::Off,
     };
-    let palette = [
-        state("minecraft:stone"),
-        state("minecraft:glass"),
-        state("minecraft:grass_block"),
-        state("minecraft:oak_leaves"),
-        state("minecraft:water"),
-        state("minecraft:oak_stairs"),
-        state("minecraft:chest"),
-        state("minecraft:stone_slab"),
-    ];
-    let mut seed = 0x2545_F491_4F6C_DD1Du64;
-    let mut next = move || {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        seed
-    };
-    for case in 0..24 {
-        // Fixed-seed random worlds: nine chunks around the meshed column, with
-        // air-heavy, mixed and nearly solid sections, and their own light.
-        let density = match case % 3 {
-            0 => 400,  // sparse: caves, air
-            1 => 2200, // mixed: a surface
-            _ => 3800, // nearly solid
-        };
-        let chunks: Vec<Chunk> = (0..9)
-            .map(|chunk| {
-                let mut c = Chunk::empty(chunk % 3 - 1, chunk / 3 - 1);
-                for s in 0..3usize {
-                    let mut blocks = [0u32; 4096];
-                    for b in &mut blocks {
-                        let r = next();
-                        *b = if r % 4096 < density {
-                            palette[(r >> 32) as usize % palette.len()]
-                        } else {
-                            0
-                        };
-                    }
-                    c.sections[s] = Arc::new(Section {
-                        blocks: Section::from_blocks(&blocks),
-                        ..Default::default()
-                    });
-                    let mut light = Box::new([0u8; 4096]);
-                    for l in light.iter_mut() {
-                        let r = next();
-                        *l = (((r & 15) as u8) << 4) | ((r >> 8) & 15) as u8;
-                    }
-                    std::sync::Arc::make_mut(&mut c.sections[s]).light = Light::Full(light);
-                }
-                c
-            })
-            .collect();
-        let region: [[Option<&Chunk>; 3]; 3] =
-            std::array::from_fn(|z| std::array::from_fn(|x| Some(&chunks[z * 3 + x])));
-        for rows in [true, false] {
-            let mut got = mesher.mesh_reusing_rows(
-                &region,
-                1,
-                SectionMesh::default(),
-                &mut MeshScratch::default(),
-                rows,
-            );
-            got.finish_sprite_layers();
-            let mut want = mesher.mesh_reusing_rows(
-                &region,
-                1,
-                SectionMesh::default(),
-                &mut MeshScratch::default(),
-                false,
-            );
-            want.finish_sprite_layers();
-            if let Some(what) = mesh_difference(&got, &want) {
-                panic!("case {case} rows {rows}: {what}");
-            }
-            if case % 3 == 2 && rows {
-                assert!(!got.solid.is_empty(), "case {case} drew nothing");
-            }
-        }
-    }
-
-    // Item 12: a stone section with stone on all six sides draws nothing; the
-    // reference says so too, and one air side turns the shortcut off.
     let stone = state("minecraft:stone");
-    let mut chunks: Vec<Chunk> = (0..9).map(|_| Chunk::empty(0, 0)).collect();
-    for c in &mut chunks {
-        c.sections[1] = Arc::new(Section {
-            blocks: Section::from_blocks(&[stone; 4096]),
-            ..Default::default()
-        });
-    }
-    let center = uniform_section_chunk(stone, 1);
+    let glowstone = state("minecraft:glowstone");
+    let coal = state("minecraft:coal_ore");
+
+    // Stone in all nine chunks at this height, and stone above and below the
+    // centre section in this column: every face is between full blocks.
+    let mut chunks: Vec<Chunk> = (0..9).map(|_| uniform_section_chunk(stone, 1)).collect();
+    let mut center = uniform_section_chunk(stone, 1);
+    center.sections[0] = Arc::new(Section {
+        blocks: Section::from_blocks(&[stone; 4096]),
+        ..Default::default()
+    });
+    center.sections[2] = Arc::new(Section {
+        blocks: Section::from_blocks(&[stone; 4096]),
+        ..Default::default()
+    });
     chunks[4] = center;
-    chunks[4].sections[0] = Arc::new(Section {
-        blocks: Section::from_blocks(&[stone; 4096]),
-        ..Default::default()
-    });
-    chunks[4].sections[2] = Arc::new(Section {
-        blocks: Section::from_blocks(&[stone; 4096]),
-        ..Default::default()
-    });
-    let region: [[Option<&Chunk>; 3]; 3] =
-        std::array::from_fn(|z| std::array::from_fn(|x| Some(&chunks[z * 3 + x])));
+
     assert!(
-        mesher.uniform_buried(&region, &chunks[4], 1),
+        mesher.uniform_buried(&region_of(&chunks), &chunks[4], 1),
         "a stone section between stone sections is buried"
     );
-    for rows in [true, false] {
-        let mut mesh = mesher.mesh_reusing_rows(
-            &region,
-            1,
-            SectionMesh::default(),
-            &mut MeshScratch::default(),
-            rows,
-        );
-        mesh.finish_sprite_layers();
-        assert!(
-            mesh.solid.is_empty() && mesh.translucent.is_empty(),
-            "rows {rows}: {} solids and {} translucent vertices in a buried section",
-            mesh.solid.len(),
-            mesh.translucent.len()
-        );
-        assert!(mesh.block_entities.is_empty() && mesh.lights.is_empty());
-    }
-    // Air above: the top faces show, so the shortcut must not fire.
-    chunks[4].sections[2] = Arc::new(Section::default());
-    let region: [[Option<&Chunk>; 3]; 3] =
-        std::array::from_fn(|z| std::array::from_fn(|x| Some(&chunks[z * 3 + x])));
-    assert!(!mesher.uniform_buried(&region, &chunks[4], 1));
-    let open = mesher.mesh_reusing_rows(
-        &region,
+    let fast = mesher.mesh_reusing(
+        &region_of(&chunks),
         1,
         SectionMesh::default(),
         &mut MeshScratch::default(),
-        true,
     );
-    assert!(!open.solid.is_empty(), "the open top draws nothing");
+    assert!(
+        fast.solid.is_empty() && fast.translucent.is_empty(),
+        "the shortcut drew {} solids and {} translucent vertices",
+        fast.solid.len(),
+        fast.translucent.len()
+    );
+    assert!(fast.lights.is_empty() && fast.block_entities.is_empty());
+    assert_eq!(fast.visibility, 0);
+    let reference = mesher.mesh_reusing_rows(
+        &region_of(&chunks),
+        1,
+        SectionMesh::default(),
+        &mut MeshScratch::default(),
+    );
+    assert!(
+        reference.solid.is_empty()
+            && reference.translucent.is_empty()
+            && reference.lights.is_empty(),
+        "the reference mesher draws nothing in a buried section either"
+    );
+    assert_eq!(reference.visibility, 0);
+
+    // One coal ore in the stone: not uniform, so the shortcut declines, and
+    // the full mesher still draws nothing (every face of the ore is culled).
+    let mut blocks = [stone; 4096];
+    blocks[8 << 8 | 8 << 4 | 8] = coal;
+    chunks[4].sections[1] = Arc::new(Section {
+        blocks: Section::from_blocks(&blocks),
+        ..Default::default()
+    });
+    assert!(!mesher.uniform_buried(&region_of(&chunks), &chunks[4], 1));
+    let ore = mesher.mesh_reusing_rows(
+        &region_of(&chunks),
+        1,
+        SectionMesh::default(),
+        &mut MeshScratch::default(),
+    );
+    assert!(ore.solid.is_empty() && ore.translucent.is_empty());
+
+    // A glowstone sealed in the stone draws no face either, but its light is
+    // still recorded: the mesher pushes that before it drops hidden cells.
+    blocks[8 << 8 | 8 << 4 | 8] = glowstone;
+    chunks[4].sections[1] = Arc::new(Section {
+        blocks: Section::from_blocks(&blocks),
+        ..Default::default()
+    });
+    assert!(!mesher.uniform_buried(&region_of(&chunks), &chunks[4], 1));
+    let lit = mesher.mesh_reusing(
+        &region_of(&chunks),
+        1,
+        SectionMesh::default(),
+        &mut MeshScratch::default(),
+    );
+    assert!(lit.solid.is_empty() && lit.translucent.is_empty());
+    assert_eq!(lit.lights, vec![([8, MIN_Y + 24, 8], glowstone)]);
+
+    // Air above: the top faces show, so the shortcut must not fire.
+    chunks[4].sections[2] = Arc::new(Section::default());
+    assert!(!mesher.uniform_buried(&region_of(&chunks), &chunks[4], 1));
+    let open = mesher.mesh_reusing(
+        &region_of(&chunks),
+        1,
+        SectionMesh::default(),
+        &mut MeshScratch::default(),
+    );
+    assert!(
+        !open.solid.is_empty(),
+        "the section under the air draws nothing"
+    );
 }
