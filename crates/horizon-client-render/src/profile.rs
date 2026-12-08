@@ -174,10 +174,13 @@ pub struct Frame {
     /// encoding, not the wait for the GPU (that is the next frame's interval).
     pub cpu_ms: f32,
     pub gpu_ms: Option<f32>,
-    /// `None` when the backend replays a multi-draw: the count is the draws'.
+    /// The frame's terrain section draws: one call each on a device without
+    /// multi-draw, the runs of a page where it has it.
     pub draw_calls: u32,
+    /// The terrain section draws themselves (before `draw_calls` groups them).
     pub draws: u32,
     pub triangles: u64,
+    /// Vertices the index buffer names (one a triangle corner), not distinct ones.
     pub vertices: u64,
     /// Bytes written into GPU buffers and textures for this frame.
     pub bytes: u64,
@@ -210,6 +213,11 @@ pub fn frame(frame: Frame) {
     }
 }
 
+/// A frame longer than this did not just take long: the report was held (a
+/// title frame, a load, a menu, a hidden window), so the window it would
+/// belong to starts over.
+const STALL_MS: f32 = 250.0;
+
 /// The frames of one interval and their counters.
 struct Sampler {
     since: Instant,
@@ -227,12 +235,18 @@ struct Sampler {
     cpu_seconds: Option<f64>,
     /// The process's allocations when the interval started.
     allocated: u64,
+    /// The window's phases, summed by name from each frame's own.
+    phases: Vec<(&'static str, f64)>,
 }
 
 impl Sampler {
     fn new() -> Self {
+        Self::new_at(Instant::now())
+    }
+
+    fn new_at(now: Instant) -> Self {
         Self {
-            since: Instant::now(),
+            since: now,
             last: None,
             frames: Vec::with_capacity(512),
             cpu: Vec::with_capacity(512),
@@ -245,18 +259,38 @@ impl Sampler {
             allocations: 0,
             cpu_seconds: horizon_bench::cpu_seconds(std::process::id()),
             allocated: horizon_threads::count_alloc::allocations(),
+            phases: Vec::new(),
         }
     }
 
+    /// A frame of the report's window. The frame before it may be one that
+    /// was not reported (a title frame, a load): then its interval, its phases
+    /// and its counters are not this window's, and the window starts here.
     fn push(&mut self, now: Instant, frame: Frame) {
-        if let Some(last) = self.last {
-            self.frames
-                .push(now.duration_since(last).as_secs_f32() * 1000.0);
+        let gap = self
+            .last
+            .map(|last| now.duration_since(last).as_secs_f32() * 1000.0);
+        if gap.is_some_and(|ms| ms > STALL_MS) {
+            *self = Self::new_at(now);
         }
+        // The phases this thread recorded since the frame before, which the
+        // next window is not theirs if this frame starts one.
+        let phases = take_phases();
+        let contiguous = self.last.is_some();
         self.last = Some(now);
+        if !contiguous {
+            return;
+        }
+        self.frames.push(gap.unwrap_or(0.0));
         self.cpu.push(frame.cpu_ms);
         if let Some(gpu) = frame.gpu_ms {
             self.gpu.push(gpu);
+        }
+        for (name, ms, _) in phases {
+            match self.phases.iter_mut().find(|(n, _)| *n == name) {
+                Some((_, sum)) => *sum += ms,
+                None => self.phases.push((name, ms)),
+            }
         }
         self.draws += u64::from(frame.draws);
         self.draw_calls += u64::from(frame.draw_calls);
@@ -271,7 +305,7 @@ impl Sampler {
         let frames = std::mem::take(&mut self.frames);
         let cpu = std::mem::take(&mut self.cpu);
         let gpu = std::mem::take(&mut self.gpu);
-        let phases = take_phases();
+        let phases = std::mem::take(&mut self.phases);
         let mut lines = Vec::with_capacity(3);
         let Some(figures) = horizon_bench::Frames::of("profile", 0, &frames, &cpu, &gpu) else {
             return lines;
@@ -294,11 +328,10 @@ impl Sampler {
             line.push_str(&format!(" | gpu {gpu} ms"));
         } else {
             // No timestamps on this device: what the frame waited (vsync, the
-            // GPU finishing the one before) is the interval not spent encoding.
-            line.push_str(&format!(
-                " | wait {:.1} ms",
-                (figures.p50_ms - cpu_ms).max(0.0)
-            ));
+            // GPU finishing the one before) is the mean interval not spent
+            // encoding. Both means, so the figure compares like with like.
+            let mean_frame = 1000.0 / figures.avg_fps;
+            line.push_str(&format!(" | wait {:.1} ms", (mean_frame - cpu_ms).max(0.0)));
         }
         line.push_str(&format!(" | {}", self.cpu_share(figures.seconds)));
         lines.push(line);
@@ -306,7 +339,7 @@ impl Sampler {
         // What the frames drew, per frame.
         let per = |total: u64| total as f64 / n;
         let mut line = format!(
-            "Horizon profile: {:.0} draws ({:.0} calls), {:.2}M triangles, {:.0}k vertices | uploads {:.0} KiB/frame | allocations {:.0}/frame (+{}) | RSS {}",
+            "Horizon profile: {:.0} terrain draws ({:.0} calls), {:.2}M triangles, {:.0}k indices | uploads {:.0} KiB/frame | allocations {:.0}/frame (+{}) | RSS {}",
             per(self.draws),
             per(self.draw_calls),
             per(self.triangles) / 1e6,
@@ -319,7 +352,7 @@ impl Sampler {
         );
         line.push_str(" | cpu of a frame (nested): ");
         let mut phases: Vec<(&'static str, f64)> =
-            phases.iter().map(|&(name, ms, _)| (name, ms / n)).collect();
+            phases.iter().map(|&(name, ms)| (name, ms / n)).collect();
         phases.sort_by(|a, b| b.1.total_cmp(&a.1));
         let top: Vec<String> = phases
             .iter()
@@ -417,6 +450,39 @@ mod tests {
         let encode = phases.iter().find(|(n, _, _)| *n == "encode").unwrap();
         assert_eq!((encode.1, encode.2), (0.5, 1));
         assert!(take_phases().is_empty());
+    }
+
+    /// The frame that opens a window keeps neither the phases before it (a
+    /// load's, not a frame's) nor an interval; the frames after it keep both.
+    #[test]
+    fn a_window_drops_the_phases_before_its_first_frame() {
+        let t0 = Instant::now();
+        let mut sampler = Sampler::new_at(t0);
+        add("prepare", 40_000.0);
+        sampler.push(t0 + Duration::from_millis(10), Frame::default());
+        assert!(sampler.frames.is_empty(), "no interval before it");
+        assert!(sampler.cpu.is_empty(), "the cpu list lines up with frames");
+        assert!(sampler.phases.is_empty(), "a load's phase is not a frame's");
+        add("encode", 2.0);
+        sampler.push(t0 + Duration::from_millis(30), Frame::default());
+        assert_eq!(sampler.frames, [20.0]);
+        assert_eq!(sampler.cpu, [0.0]);
+        assert_eq!(sampler.phases, [("encode", 2.0)]);
+    }
+
+    /// A report held for longer than a frame (a menu, a load) does not become
+    /// a 5 s frame: the window starts over at the frame that ends it.
+    #[test]
+    fn a_stall_starts_the_window_over() {
+        let t0 = Instant::now();
+        let mut sampler = Sampler::new_at(t0);
+        sampler.push(t0, Frame::default());
+        sampler.push(t0 + Duration::from_millis(20), Frame::default());
+        assert_eq!(sampler.frames, [20.0]);
+        let after = t0 + Duration::from_millis(5_020);
+        sampler.push(after, Frame::default());
+        assert!(sampler.frames.is_empty(), "a stall is not a frame time");
+        assert_eq!(sampler.since, after, "the window starts at the stall's end");
     }
 
     /// Bytes between two tallies, never negative.
