@@ -1,79 +1,54 @@
 # Phase 4b: exact mathematical optimisations
 
-Twelve candidate items, each required to leave every byte of the picture, the
-mesh and the draw order unchanged, to keep the old implementation as the
-reference in tests, and to improve a measured number by at least 1% or be
-reverted. This page says what shipped, what was already there, what was
-rejected, and what is deferred.
+Twelve candidates, each required to leave every byte of the picture, the mesh
+and the draw order unchanged, to keep the old implementation as the reference
+in tests, and to improve a measured number by at least 1% or be reverted. This
+page says what shipped, what was already there, what was reverted and why, and
+what is deferred.
 
-The measured numbers below are from an optimised (`--profile fast`) test
-binary on the development machine, not from the Mac this phase targets: the
-game needs macOS and prepared 26.3 resources to run, and neither is available
-here. They are per section, so they say how much work an item removes; whether
-that is 1% of a frame is what `HORIZON_PROFILE=1` answers on the Mac.
+The numbers below are from an optimised (`--profile fast`) test binary on the
+development machine, not from the Mac this phase targets: the game needs macOS
+and prepared 26.3 resources to run, and neither is available to the phase's
+author. They are per section, so they say how much work an item removes;
+whether that is 1% of a frame is what `HORIZON_PROFILE=1` answers on the Mac.
 
 ## Switches
 
 | Variable | Effect |
 |---|---|
-| `HORIZON_NO_MATH_3=1` | Item 3 off: the mesher walks every cell of every row again. |
 | `HORIZON_NO_MATH_9=1` | Item 9 off: a resort is always a full stable sort. |
 | `HORIZON_NO_MATH_12=1` | Item 12 off: buried sections are meshed like any other. |
-| `HORIZON_VERIFY_MATH=1` | Runs each item's reference beside it on the first 2,000 meshes and sorts and logs `MISMATCH <item> <details>` on any difference. |
+| `HORIZON_VERIFY_MATH=1` | Runs each item's reference beside it on its first 2,000 runs and logs `MISMATCH <item> <details>` on any difference. |
 
-The switches are read once, at the first question. Off (the default), asking
-is one relaxed load of a `OnceLock` per section or sort, and the reference code
-does not run.
+The switches are read once, at the first question. Off (the default), each
+question is one relaxed load of a `OnceLock`, and no reference code runs.
 
 `HORIZON_VERIFY_MATH=1` is the check to run on real data: start the game, fly
 around a normal world and read the log for `MISMATCH`. A clean log means the
-fast paths agreed with their references on the first 2,000 sections and sorts
-the process made. It costs the reference's work for exactly those, so it is
-for a short diagnostic run, not for playing.
+fast paths agreed with their references on the first 2,000 buried-section
+decisions and the first 2,000 resorts (each item has its own budget). It pays
+for the reference's work on those, so it is for a short diagnostic run, not for
+playing.
 
 ## Shipped
 
-### Item 3: set-bit rows in the mesher
-
-`mesher::non_air_rows` builds one `u16` per 16-block row (`y << 4 | z`, bit
-`x`) from the section already unpacked for the padded buffer, and the mesher's
-cell loop visits only `non_air & !hidden` with `trailing_zeros`, lowest bit
-first. That is the same set of cells in the same ascending order the old
-`for x in 0..16` visited, and the loop body is unchanged: an air or hidden
-cell still `continue`s, it is just never reached. The reference (every cell of
-every row) is one flag away and is what `HORIZON_VERIFY_MATH=1` runs.
-
-Measured per section (`mesher::math_tests::benchmark_rows_and_buried_plumbing`,
-optimised test binary, 2,000 iterations):
-
-| Section | Every cell | Set bits | Saved |
-|---|---|---|---|
-| all-hidden (4,096 solids) | 35.6 µs | 25.6 µs | 28% |
-| half air (512 cells) | 26.6 µs | 25.5 µs | 4.1% |
-| sparse (200 cells) | 25.9 µs | 25.3 µs | 2.5% |
-
-These are the plumbing costs (padded fill, solid rows, row masks, the walk),
-which are the part the change touches. The fully-hidden case is now item 12's
-job; the useful cases are the 2.5–4% ones. Costs one `u16` per row (512 bytes
-per worker) and about 1 µs per section to build the masks.
-
 ### Item 9: insertion sort of a section's translucent quads
 
-The translucent order is a stable sort by descending squared distance with
-mesh order as the tie-break. Each section's `SortState` now keeps its own
-previous order, recomputes the keys, and repairs the order with an insertion
-sort; the pair comparison is written as an explicit total order (farther
-first, then lower mesh index), so a repair from any starting permutation
-equals a fresh sort — including new ties between quads whose old distances
-differed, which a "stable sort of the old order" argument alone would get
-wrong. (`Sorter` stays the renderer's shared scratch, the indices of one sort;
-an order can only be cached with the section it belongs to.) A first `SortState` (a new mesh) and a
-displacement of more than a quarter of the adjacent pairs (a teleport, a new
-view) take the full sort. Both are the same total order, so which one runs
-never changes the result.
+The translucent order is a stable sort by descending squared distance with mesh
+order as the tie-break. Each section's `SortState` now keeps its own previous
+order, recomputes the keys, and repairs the order with an insertion sort; the
+pair comparison is written as an explicit total order (farther first, then
+lower mesh index), so a repair from any starting permutation equals a fresh
+sort — including new ties between quads whose old distances differed, which a
+"stable sort of the old order" argument alone would get wrong. (`Sorter` stays
+the renderer's shared scratch, the indices of one sort; an order can only be
+cached with the section it belongs to.) A section sorted for the first time, or
+one whose order moved more than a quarter of the way round (a teleport, a new
+view), takes the full sort; both give that same order, so which one runs never
+changes the result.
 
 Measured (`gfx::translucency::tests::benchmark_insertion_sort_against_the_full_sort`,
-1,000-step camera walk, 2,000 sorts per sample, best/worst of nine):
+1,000-step camera walk, 2,000 sorts per sample, best of nine samples):
 
 | Quads | Repair | Full sort | Ratio |
 |---|---|---|---|
@@ -82,9 +57,9 @@ Measured (`gfx::translucency::tests::benchmark_insertion_sort_against_the_full_s
 | 1,024 | 5.1–5.3 µs | 21.4–21.7 µs | 4× |
 
 A sort runs only when a section's viewpoint changes (a block crossing), so the
-frame's saving is this times the number of sections that resort: about 20
-sections at 256 quads is 60 µs a frame, under 1% at 60 fps; a world of large
-water sections saves more.
+frame's saving is this times the number of sections that resort. Whether that
+clears 1% of a frame depends on how many translucent sections the Mac's render
+distance shows; `HORIZON_NO_MATH_9=1` is the A/B switch for that measurement.
 
 ### Item 12: uniform buried sections
 
@@ -92,28 +67,58 @@ A section whose every block is a plain culled cube — each of its six occlusion
 faces is the full block, it has no block entity, no emission and no fluid, and
 the active resource set's model has a cull face on every quad — draws nothing
 when its six face neighbours are full faces too. `Mesher::uniform_buried`
-checks exactly that, as whole uniform sections (the common shape underground),
-and returns an empty mesh without filling the padded buffer, lighting rows or
-walking the blocks. A missing neighbour column is no obstacle: the padded
-buffer continues this column's edge, which is the same opaque state. A pack
-model with an unculled quad makes `ModelCatalog::plain_culled_cube` false and
-turns the whole shortcut off.
+checks exactly that, for whole uniform sections (the common shape underground),
+and returns an empty mesh without filling the padded buffer, building the
+lighting rows or walking the blocks. Neighbours are resolved through
+`Chunk::section_at`, the same lookup `Padded::fill` uses, so the decision and
+the fill cannot disagree: a missing neighbour column is no obstacle (the padded
+buffer continues this column's edge, which is the same opaque state), while a
+column end reads air and declines. A pack model with an unculled quad makes
+`ModelCatalog::plain_culled_cube` false and turns the whole shortcut off, and so
+does any other block state in the section (one ore, one glowstone).
 
-Measured: 26 µs of plumbing per buried section, *plus* the whole per-block and
-per-face mesh work it would have done and the GPU upload and compile of an
-empty mesh that is never drawn. A render distance 12 column has about 20 such
-sections below the surface; the meshing workers also see one every time a
-light change dirties one, which is what makes editing and flying fast.
+Measured: 26 µs of section plumbing per buried section
+(`mesher::math_tests::benchmark_section_plumbing`: padded fill, solid rows, row
+masks — 26.2 µs solid, 22.5 µs for a surface section), *plus* the whole
+per-block and per-face mesh work it would have done and the GPU upload and
+compile of an empty mesh that is never drawn. A render distance 12 column has
+about 20 such sections below the surface; the meshing workers also see one
+every time a light change dirties one, which is what makes editing and flying
+fast.
 
-Proof: `mesher::reuse_tests::set_bit_rows_and_buried_sections_match_the_reference_mesher`
-(resources required, ignored here) meshes a stone section surrounded by stone
-with the full path and asserts it is empty, then opens one side and asserts it
-is not.
+Proof, with prepared 26.3 resources
+(`mesher::reuse_tests::buried_sections_draw_nothing_and_keep_their_lights`):
+a stone section between stone sections returns an empty mesh with no lights,
+no block entities and no visible face from the shortcut *and* from the full
+path; one coal ore makes the shortcut decline while the full path is still
+empty; a glowstone sealed in the stone draws no face but still records its light
+entry; and air above turns the shortcut off and draws the top faces.
+
+## Reverted: item 3, set-bit rows in the mesher
+
+The candidate was to build one `u16` per 16-block row of non-air blocks and walk
+only the bits that are not fully surrounded. It removes work — 4096 cell tests
+become one per row plus one per candidate — but two things stopped it.
+
+First, the gain did not reproduce. Timing the same binary repeatedly gave
+rows-on and rows-off within a few microseconds of each other in both directions
+(surface: 26.1/28.6, 26.4/25.5, 32.8/32.9, 26.0/25.2, 31.2/27.5, 32.6/31.9 µs;
+sparse similar), so the honest reading is "inside the noise", not the 2.5–4% a
+single run suggested. Under this phase's own rule that is a revert.
+
+Second, and worse, the skip was not exact. The mesher records a block's block
+entity and its light emission *before* it tests whether the block is fully
+surrounded: an enclosed glowstone, redstone lamp or chest in stone draws no face
+but still lights the room and still needs its block-entity renderer. Skipping
+hidden cells dropped those entries. The rule for this phase is "if a single
+difference appears, drop the item", so it is dropped rather than special-cased;
+`buried_sections_draw_nothing_and_keep_their_lights` now pins the encased-light
+behaviour down for any future attempt.
 
 ## Already in the tree
 
-These were already written this way before the phase; changing them again
-would only add risk.
+These were already written this way before the phase; changing them again would
+only add risk.
 
 - **Item 1, packed section index.** `chunk::index` is `(y & 15) << 8 | (z & 15)
   << 4 | (x & 15)`; the padded buffer's `pi` is the same with the border
@@ -139,21 +144,20 @@ would only add risk.
 
 ## Rejected, and why
 
-- **Item 2, binary face detection per row.** A row of "solid" bits cannot
-  decide the mesher's face set: a face exists when a state's model has a quad
-  with no cull face (plants, decals), when `FaceVisibility::should_render_face`
-  allows it for this pair of states, and under leaf-culling modes and connected
-  textures. The safe subset — cells with no possible face at all — is exactly
-  the `hidden` mask the mesher already had, and item 3 is the part that turns
-  it into skipped cells. A six-direction exposed-face mask would have to
-  reproduce per-state models and per-pair visibility to be exact, which is a
-  second mesher. Measured as not worth it.
+- **Item 2, binary face detection per row.** A row of "solid" bits cannot decide
+  the mesher's face set: a face exists when a state's model has a quad with no
+  cull face (plants, decals), when `FaceVisibility::should_render_face` allows
+  it for this pair of states, and under leaf-culling modes and connected
+  textures. The safe subset — cells with no possible face at all — is the
+  `hidden` mask the mesher already had, and item 3 was the (reverted) way to use
+  it. A six-direction exposed-face mask would have to reproduce per-state models
+  and per-pair visibility to be exact, which is a second mesher.
 - **Item 4, lookup table for ambient occlusion.** The AO value is the sum of
   four `getShadeBrightness` floats (0.2 or 1.0) plus a smooth-light blend of
-  16-step light coordinates weighted by face-shape factors. It is not a
-  function of eight bits: there is no 8-bit case table. The only table
-  available is the 16 patterns of two shade values, and indexing it (four
-  compares) costs more than the three adds it replaces. No code.
+  16-step light coordinates weighted by face-shape factors. It is not a function
+  of eight bits: there is no 8-bit case table. The only table available is the
+  16 patterns of two shade values, and indexing it (four compares) costs more
+  than the three adds it replaces. No code.
 - **Item 6, squared distances.** The terrain path has no `sqrt`: `Resident`
   already keeps `distance` as `xz² + dy²` and sorts on its bits. The remaining
   square roots are in particles, weather and HUD, each a handful of objects per
@@ -168,8 +172,8 @@ would only add risk.
   `(distance, key)` and that one list also orders the translucent passes
   (`draw_sections` keeps the list's order, back to front). Replacing it with a
   fixed offset order would change translucency blending, so it is not
-  image-identical, and the front-to-back order is what gives the integrated
-  GPU its early-Z rejection. Rejected.
+  image-identical, and the front-to-back order is what gives the integrated GPU
+  its early-Z rejection. Rejected.
 
 ## Deferred: item 8, border-hash remesh pruning
 
@@ -182,21 +186,21 @@ dirties are neighbours that only pay for a border).
 
 It is not shipped because the skip needs a residency handshake: if the section
 has no uploaded mesh at that moment (it was evicted, or its column was
-reloaded), skipping leaves a hole in the world until something else dirties
-it. The mesh pool has no view of the renderer's section map, and a wrong skip
-is invisible until a player flies into it. The safe shape — worker returns
-"unchanged" with its hash, the upload path drops the result only when it holds
-a section with the same hash, and re-queues a forced mesh otherwise — crosses
+reloaded), skipping leaves a hole in the world until something else dirties it.
+The mesh pool has no view of the renderer's section map, and a wrong skip is
+invisible until a player flies into it. The safe shape — the worker returns
+"unchanged" with its hash, the upload path drops the result only when it holds a
+section with the same hash, and re-queues a forced mesh otherwise — crosses
 streaming and `gfx`, which needs a run of the game to validate. That is the
 first item for a follow-up phase.
 
 ## Verification
 
-- `cargo test -p horizon-client-render --lib`: 1,670 passed, 57 ignored.
-- The two reference tests that need prepared 26.3 resources are ignored here
-  and run in CI or on a machine with `.local/horizon-client/26.3`.
+- `cargo test -p horizon-client-render --lib`: 1,667 passed, 57 ignored.
+- The proof tests that need prepared 26.3 resources are ignored here and run in
+  CI or on a machine with `.local/horizon-client/26.3`.
 - `HORIZON_DUMP_FRAME` does not exist in this tree: there is no frame-hash
   golden. Identity is established the stronger way this phase asks for —
-  byte-for-byte mesh equality against the untouched reference, and index-list
+  byte-for-byte mesh equality against the untouched reference and index-list
   equality against the full sort, over fixed-seed random inputs and the
   hand-written edge cases (empty, all solid, borders, world limits).

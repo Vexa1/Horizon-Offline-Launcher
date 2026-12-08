@@ -247,9 +247,9 @@ jobs:
 
           ## Exact math optimisations (phase 4b)
 
-          The section mesher now walks only the blocks that can draw a face, whole uniform underground sections that would draw nothing are skipped without filling or walking anything, and a section's translucent order is repaired from the previous frame instead of sorted again. All three are byte-identical to the build before them: each has the old implementation kept as a reference, compared over fixed-seed random sections and the edge cases, and HORIZON_VERIFY_MATH=1 runs that comparison in the game for the first 2,000 meshes and sorts and logs "MISMATCH ..." if they ever differ.
+          Whole uniform underground sections that would draw nothing are no longer filled, walked or meshed, and a section's translucent order is repaired from the previous frame instead of sorted again. Both are byte-identical to the build before them: each has the old implementation kept as a reference, compared over fixed-seed random sections and the edge cases, and HORIZON_VERIFY_MATH=1 runs that comparison in the game for 2,000 runs of each and logs "MISMATCH ..." if they ever differ.
 
-          Each can be turned off for an A/B run on one machine: HORIZON_NO_MATH_3=1 (rows), HORIZON_NO_MATH_9=1 (translucent order), HORIZON_NO_MATH_12=1 (buried sections).
+          Each can be turned off for an A/B run on one machine: HORIZON_NO_MATH_9=1 (translucent order) and HORIZON_NO_MATH_12=1 (buried sections).
           EOF
           cat > launcher-notes.md <<EOF
           Horizon Offline Launcher $VERSION for Intel Macs running macOS 10.15.7 (Catalina) or later.
