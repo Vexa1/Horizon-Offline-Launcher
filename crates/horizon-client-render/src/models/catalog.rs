@@ -584,6 +584,19 @@ impl StateModels {
         }
         self.each_seeded(state, position_seed(position), |(_, model)| out.push(model))
     }
+    /// Whether the only model `state` can draw is a cube whose every quad has
+    /// a cull face. The mesher then emits a face only where
+    /// `shouldRenderFace` allows it, so a section of such blocks whose face
+    /// neighbours are full faces draws nothing at all (`Mesher::uniform_buried`).
+    /// A pack's model with an unculled quad (a decal that is always drawn)
+    /// makes this false, and the shortcut stays off.
+    pub fn plain_culled_cube(&self, state: BlockStateId) -> bool {
+        let Some(Some(model)) = self.single_models.get(state.0 as usize) else {
+            return false;
+        };
+        let model = &self.baked[*model as usize].1;
+        !model.faces.is_empty() && model.faces.iter().all(|face| face.quad.cull.is_some())
+    }
     fn each_seeded<'a>(
         &'a self,
         state: BlockStateId,
