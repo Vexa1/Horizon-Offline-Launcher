@@ -257,10 +257,7 @@ mod tests {
         let centers = [[0.5, 0.5, 0.0], [0.5, 0.5, 1.0]];
         let mut sorter = Sorter::default();
         let mut order = Vec::new();
-        assert_eq!(
-            sorter.sort(&mut order, &centers, [0.5, 0.5, -2.0])[0],
-            4
-        );
+        assert_eq!(sorter.sort(&mut order, &centers, [0.5, 0.5, -2.0])[0], 4);
         assert_eq!(sorter.sort(&mut order, &centers, [0.5, 0.5, 3.0])[0], 0);
     }
 
