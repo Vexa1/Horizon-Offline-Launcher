@@ -769,13 +769,6 @@ impl Options {
             session_file: std::env::var("HORIZON_SESSION_FILE").ok(),
             session_stdin: false,
         };
-        // `HORIZON_BENCH=1`: the same run `--benchmark standard` makes, for a
-        // game started by the launcher or a script.
-        if o.benchmark.is_none()
-            && crate::benchmark::requested(std::env::var("HORIZON_BENCH").ok().as_deref())
-        {
-            o.benchmark = Some("standard".to_owned());
-        }
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--help" | "-h" => {
@@ -910,6 +903,27 @@ impl Options {
                     };
                     read().map_err(|e| format!("{arg}: {e}"))?;
                 }
+            }
+        }
+        // `HORIZON_BENCH=1`: the same run `--benchmark standard` makes, for a
+        // game started by the launcher or a script. A run that names its own
+        // world, server or role is that run, never a benchmark: the variable is
+        // read by every start (a launcher's), not just a measurement's.
+        if o.benchmark.is_none()
+            && crate::benchmark::requested(std::env::var("HORIZON_BENCH").ok().as_deref())
+        {
+            if o.world.is_none()
+                && o.server.is_none()
+                && o.quick_play.is_none()
+                && o.dedicated.is_none()
+                && !o.headless
+            {
+                o.benchmark = Some("standard".to_owned());
+                log::info!("Horizon: HORIZON_BENCH asks for the benchmark, running it");
+            } else {
+                log::info!(
+                    "Horizon: HORIZON_BENCH is set but this run names its own world, server or role: not benchmarking"
+                );
             }
         }
         Ok(Some(o))

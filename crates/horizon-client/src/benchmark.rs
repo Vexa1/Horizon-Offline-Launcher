@@ -74,9 +74,40 @@ pub fn requested(value: Option<&str>) -> bool {
 }
 
 /// `HORIZON_BENCH_DISTANCES`, the render distances to fly each scene at
-/// (`"4,8,12"`). Without it, the distance the game was started with, once.
+/// (`"4,8,12"`). `HORIZON_BENCH=1` alone is the fixed protocol, at the three
+/// distances the performance work is judged at; `--benchmark` alone keeps the
+/// distance the game was started with, once.
 fn distances() -> Vec<Option<u32>> {
-    parse_distances(std::env::var("HORIZON_BENCH_DISTANCES").ok().as_deref())
+    let value = std::env::var("HORIZON_BENCH_DISTANCES").ok();
+    if value.is_some() {
+        return parse_distances(value.as_deref());
+    }
+    if requested(std::env::var("HORIZON_BENCH").ok().as_deref()) {
+        return vec![Some(4), Some(8), Some(12)];
+    }
+    parse_distances(None)
+}
+
+/// `HORIZON_BENCH=1`'s flights are a minute each (`HORIZON_BENCH_SECONDS`
+/// changes that); `--benchmark`'s stay the 12 seconds `tools/perf_bench.py`
+/// flies, so its reports can be compared with that tool's.
+const BENCH_SECONDS: f64 = 60.0;
+fn flight_seconds() -> f64 {
+    let value = std::env::var("HORIZON_BENCH_SECONDS").ok();
+    parse_seconds(value.as_deref()).unwrap_or_else(|| {
+        if requested(std::env::var("HORIZON_BENCH").ok().as_deref()) {
+            BENCH_SECONDS
+        } else {
+            FLIGHT_SECONDS
+        }
+    })
+}
+
+/// A flight length a variable asks for: seconds from 1 to 600.
+fn parse_seconds(value: Option<&str>) -> Option<f64> {
+    value
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|s| (1.0..=600.0).contains(s))
 }
 
 fn parse_distances(value: Option<&str>) -> Vec<Option<u32>> {
@@ -99,6 +130,49 @@ struct SceneFrames {
     frame_ms: Vec<f32>,
     cpu_ms: Vec<f32>,
     gpu_ms: Vec<f32>,
+}
+
+/// One row a scene (and the two startup moments) of the figures a release
+/// note quotes: the averages, the lows, the percentiles, the draw calls and
+/// the load time, in one small file to compare runs with.
+fn write_summary(
+    report: &Path,
+    figures: &[Frames],
+    title_ms: f64,
+    world_ms: f64,
+    draws: &[(String, u64, u64)],
+    loads: &[(String, f64)],
+) -> std::io::Result<PathBuf> {
+    let name = report.file_stem().map_or_else(
+        || "horizon-benchmark".to_owned(),
+        |s| s.to_string_lossy().into_owned(),
+    );
+    let path = report.with_file_name(format!("{name}-summary.csv"));
+    let mut text = String::from(
+        "scene,frames,avg_fps,low_1pct_fps,low_01pct_fps,p50_ms,p95_ms,p99_ms,max_ms,draw_calls,sections,load_ms\n",
+    );
+    for (i, scene) in figures.iter().enumerate() {
+        let (calls, sections) = draws.get(i).map_or((0, 0), |d| (d.1, d.2));
+        let load = loads.get(i).map_or(0.0, |l| l.1);
+        text.push_str(&format!(
+            "{},{},{},{},{},{},{},{},{},{},{},{load}\n",
+            scene.phase,
+            scene.frames,
+            scene.avg_fps,
+            scene.low_1pct_fps,
+            scene.low_01pct_fps,
+            scene.p50_ms,
+            scene.p95_ms,
+            scene.p99_ms,
+            scene.max_ms,
+            calls,
+            sections,
+        ));
+    }
+    text.push_str(&format!("startup.title,,,,,,,,,,,{title_ms}\n"));
+    text.push_str(&format!("startup.world,,,,,,,,,,,{world_ms}\n"));
+    std::fs::write(&path, text)?;
+    Ok(path)
 }
 
 /// Writes the frame times of every scene beside the report: one row a frame,
@@ -130,6 +204,7 @@ fn print_summary(
     draws: &[(String, u64, u64)],
     path: &Path,
     frames_path: Option<&Path>,
+    summary_path: Option<&Path>,
 ) {
     for scene in &report.frames {
         println!(
@@ -152,14 +227,14 @@ fn print_summary(
     for (phase, calls, sections) in draws {
         println!("Horizon benchmark: {phase} draws {calls} calls a frame over {sections} sections");
     }
-    match frames_path {
-        Some(frames) => println!(
-            "Horizon benchmark: report {}, frame times {}",
-            path.display(),
-            frames.display()
-        ),
-        None => println!("Horizon benchmark: report {}", path.display()),
+    let mut written = format!("Horizon benchmark: report {}", path.display());
+    if let Some(frames) = frames_path {
+        written.push_str(&format!(", frame times {}", frames.display()));
     }
+    if let Some(summary) = summary_path {
+        written.push_str(&format!(", summary {}", summary.display()));
+    }
+    println!("{written}");
 }
 
 /// What the game knows about the run before it starts.
@@ -320,6 +395,8 @@ fn run(control: &Control, setup: Setup) -> Result<PathBuf, String> {
     }
     let mut frames_of = Vec::with_capacity(planned.len());
     let mut draws = Vec::with_capacity(planned.len());
+    let mut loads = Vec::with_capacity(planned.len());
+    let seconds = flight_seconds();
     // The first distance was applied as the world opened.
     let mut applied = distances.first().copied();
     let mut steady = Vec::new();
@@ -373,10 +450,11 @@ fn run(control: &Control, setup: Setup) -> Result<PathBuf, String> {
         if !time_passes(control, name, &mut report)? {
             thread::sleep(SETTLE);
         }
+        loads.push((name.to_owned(), ms(load)));
         let [ex, ey, ez] = end;
         let begin = Instant::now();
         let flight = control.call(&format!(
-            "fly {x} {y} {z} {ex} {ey} {ez} {FLIGHT_SECONDS} {pitch} raw"
+            "fly {x} {y} {z} {ex} {ey} {ez} {seconds} {pitch} raw"
         ))?;
         steady.push((begin, Instant::now()));
         let series = |key: &str| -> Vec<f32> {
@@ -465,6 +543,8 @@ fn run(control: &Control, setup: Setup) -> Result<PathBuf, String> {
         .write_to(&setup.game_dir.join("benchmarks"))
         .map_err(|e| e.to_string())?;
     let frames_path = write_frames(&path, &frames_of).ok();
+    let summary_path =
+        write_summary(&path, &report.frames, title_ms, world_ms, &draws, &loads).ok();
     print_summary(
         &report,
         title_ms,
@@ -472,6 +552,7 @@ fn run(control: &Control, setup: Setup) -> Result<PathBuf, String> {
         &draws,
         &path,
         frames_path.as_deref(),
+        summary_path.as_deref(),
     );
     Ok(path)
 }
@@ -650,6 +731,17 @@ mod tests {
         assert!(!requested(None));
     }
 
+    /// A flight length: seconds in range, anything else the default.
+    #[test]
+    fn flight_lengths_come_from_a_variable() {
+        assert_eq!(parse_seconds(Some("60")), Some(60.0));
+        assert_eq!(parse_seconds(Some(" 2.5 ")), Some(2.5));
+        assert_eq!(parse_seconds(Some("0")), None);
+        assert_eq!(parse_seconds(Some("601")), None);
+        assert_eq!(parse_seconds(Some("a minute")), None);
+        assert_eq!(parse_seconds(None), None);
+    }
+
     /// The distance list: commas, spaces and values the option refuses are
     /// dropped; asking for nothing keeps the launched distance.
     #[test]
@@ -661,6 +753,33 @@ mod tests {
             [Some(4), Some(8), Some(12)]
         );
         assert_eq!(parse_distances(Some("1,129,x,8")), [Some(8)]);
+    }
+
+    /// The summary CSV has a row a scene and one for each startup moment,
+    /// with the figures a release note quotes.
+    #[test]
+    fn the_summary_csv_holds_a_row_a_scene() {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-bench-summary-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let report = dir.join("horizon-game-standard-20261208.json");
+        let frames = Frames::of("village", 0, &[20.0, 20.0], &[], &[]).unwrap();
+        let draws = [("village".to_owned(), 1200, 800)];
+        let loads = [("village".to_owned(), 4321.0)];
+        let path = write_summary(&report, &[frames], 12_000.0, 34_000.0, &draws, &loads).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 4, "header, a scene, title and world");
+        assert!(lines[0].starts_with("scene,frames,avg_fps,low_1pct_fps,"));
+        assert_eq!(lines[0].split(',').count(), 12);
+        assert!(lines[1].starts_with("village,2,50,"));
+        assert!(lines[1].ends_with(",1200,800,4321"));
+        assert_eq!(lines[2], "startup.title,,,,,,,,,,,12000");
+        assert_eq!(lines[3], "startup.world,,,,,,,,,,,34000");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// The CSV has a row a frame, one column a series, and skips a frame the
