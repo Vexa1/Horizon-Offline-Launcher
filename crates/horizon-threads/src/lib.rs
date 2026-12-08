@@ -8,6 +8,7 @@ pub mod count_alloc;
 pub mod heap_census;
 pub mod jobs;
 pub mod process_memory;
+pub mod process_time;
 
 use std::sync::{
     OnceLock,

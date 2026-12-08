@@ -213,10 +213,14 @@ pub fn frame(frame: Frame) {
     }
 }
 
-/// A frame longer than this did not just take long: the report was held (a
-/// title frame, a load, a menu, a hidden window), so the window it would
-/// belong to starts over.
-const STALL_MS: f32 = 250.0;
+/// A gap at least this long is not a frame, whatever the frame times are: the
+/// report was held (a load, a menu, a hidden window). Below it, a gap is only
+/// a stall if it is far longer than this window's frames (see
+/// `Sampler::is_stall`), so a 3 fps machine still reports and a 300 ms hitch
+/// on a 50 fps one is counted, not hidden.
+const GAP_MS: f32 = 1_000.0;
+/// How many times the window's median frame a gap must exceed to be a stall.
+const STALL_FACTOR: f32 = 8.0;
 
 /// The frames of one interval and their counters.
 struct Sampler {
@@ -257,10 +261,27 @@ impl Sampler {
             vertices: 0,
             bytes: 0,
             allocations: 0,
-            cpu_seconds: horizon_bench::cpu_seconds(std::process::id()),
+            cpu_seconds: horizon_threads::process_time::cpu_seconds(),
             allocated: horizon_threads::count_alloc::allocations(),
             phases: Vec::new(),
         }
+    }
+
+    /// Whether a gap between frames is the report being held rather than a
+    /// frame. A slow machine's frames are long, so duration alone cannot tell
+    /// a hitch from a load: only a gap far longer than this window's own median
+    /// frame is one. Logged, so a dropped stretch is never silent.
+    fn is_stall(&self, gap_ms: f32) -> bool {
+        if gap_ms < GAP_MS {
+            return false;
+        }
+        if self.frames.len() < 8 {
+            return true;
+        }
+        let mut sorted = self.frames.clone();
+        sorted.sort_by(f32::total_cmp);
+        let median = sorted[sorted.len() / 2];
+        gap_ms > (median * STALL_FACTOR).max(GAP_MS)
     }
 
     /// A frame of the report's window. The frame before it may be one that
@@ -270,7 +291,11 @@ impl Sampler {
         let gap = self
             .last
             .map(|last| now.duration_since(last).as_secs_f32() * 1000.0);
-        if gap.is_some_and(|ms| ms > STALL_MS) {
+        if let Some(ms) = gap.filter(|&ms| self.is_stall(ms)) {
+            log::info!(
+                "Horizon profile: window restarted after {ms:.0} ms ({} frames so far)",
+                self.frames.len()
+            );
             *self = Self::new_at(now);
         }
         // The phases this thread recorded since the frame before, which the
@@ -367,7 +392,7 @@ impl Sampler {
 
     /// The process's CPU use over the interval, as cores of the machine.
     fn cpu_share(&self, seconds: f64) -> String {
-        let now_seconds = horizon_bench::cpu_seconds(std::process::id());
+        let now_seconds = horizon_threads::process_time::cpu_seconds();
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         match (self.cpu_seconds, now_seconds) {
             (Some(before), Some(after)) if seconds > 0.0 => {
@@ -468,6 +493,28 @@ mod tests {
         assert_eq!(sampler.frames, [20.0]);
         assert_eq!(sampler.cpu, [0.0]);
         assert_eq!(sampler.phases, [("encode", 2.0)]);
+    }
+
+    /// The rule has to hold at both ends: a machine below 4 fps still
+    /// reports (its 333 ms frames are frames, not loads), and a 300 ms hitch
+    /// on a 50 fps one is counted, since it is what the player feels.
+    #[test]
+    fn slow_frames_are_frames_but_a_load_is_not() {
+        let t0 = Instant::now();
+        let mut slow = Sampler::new_at(t0);
+        for i in 0..12 {
+            slow.push(t0 + Duration::from_millis(333 * (i + 1)), Frame::default());
+        }
+        assert_eq!(slow.frames.len(), 11, "3 fps still has frame times");
+        assert!(slow.is_stall(333.0) == false);
+        let mut fast = Sampler::new_at(t0);
+        for i in 0..10 {
+            fast.push(t0 + Duration::from_millis(20 * (i + 1)), Frame::default());
+        }
+        fast.push(t0 + Duration::from_millis(200 + 300), Frame::default());
+        assert_eq!(fast.frames.last(), Some(&300.0), "a hitch is a frame");
+        assert!(!fast.is_stall(300.0));
+        assert!(fast.is_stall(5_000.0), "a load is not");
     }
 
     /// A report held for longer than a frame (a menu, a load) does not become
