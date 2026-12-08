@@ -244,6 +244,12 @@ jobs:
           HORIZON_BENCH=1 runs the game's fixed benchmark: world seed 1234, five scripted flights (village, forest, ocean, mountain and a fast turn) at render distances 4, 8 and 12, a minute each, then a summary. It writes a report, a one-row-a-scene summary CSV and a frame-time CSV to benchmarks/ in the game folder. HORIZON_BENCH_DISTANCES and HORIZON_BENCH_SECONDS pick a shorter run. On macOS, launchctl setenv HORIZON_PROFILE 1 (or HORIZON_BENCH) reaches a game the launcher starts once the launcher is reopened (it passes the environment it was started with); launchctl unsetenv turns it off.
 
           Both are off by default and change nothing when unset: the profiler costs one relaxed load a frame, and the benchmark only runs when asked for.
+
+          ## Exact math optimisations (phase 4b)
+
+          The section mesher now walks only the blocks that can draw a face, whole uniform underground sections that would draw nothing are skipped without filling or walking anything, and a section's translucent order is repaired from the previous frame instead of sorted again. All three are byte-identical to the build before them: each has the old implementation kept as a reference, compared over fixed-seed random sections and the edge cases, and HORIZON_VERIFY_MATH=1 runs that comparison in the game for the first 2,000 meshes and sorts and logs "MISMATCH ..." if they ever differ.
+
+          Each can be turned off for an A/B run on one machine: HORIZON_NO_MATH_3=1 (rows), HORIZON_NO_MATH_9=1 (translucent order), HORIZON_NO_MATH_12=1 (buried sections).
           EOF
           cat > launcher-notes.md <<EOF
           Horizon Offline Launcher $VERSION for Intel Macs running macOS 10.15.7 (Catalina) or later.
@@ -255,6 +261,8 @@ jobs:
           Every Play starts the game at the settings this Mac can run: render distance 2, simulation distance 5, Fast graphics, clouds off, minimal particles, smooth lighting off, biome blend 0, mipmaps 0, entity distance 0.5, entity shadows off, VSync on, 60 FPS cap. The launcher writes them into options.txt before each start; only values change, the Video Settings screen still changes them and the next Play restores these.
 
           The game now has its own measurement: HORIZON_PROFILE=1 logs a frame budget every 2 s, and HORIZON_BENCH=1 flies the fixed benchmark and writes a report and frame times. Both are off unless set, and launchctl setenv reaches a game the launcher starts once the launcher is reopened.
+
+          This build's game skips mesher work it can prove is invisible (see the game's release notes for the switches and HORIZON_VERIFY_MATH).
           EOF
 
           # What changed and why, from the commits since the last launcher release (through the
