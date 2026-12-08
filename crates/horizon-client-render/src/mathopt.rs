@@ -19,7 +19,7 @@ use std::sync::{
 
 /// Insertion sort of a section's translucent quads (`gfx::translucency`).
 pub const SORT: u8 = 9;
-/// Whole sections with nothing to draw (`Mesher::uniform_buried`).
+/// Sections with nothing to draw (`Mesher::buried_section`).
 pub const BURIED: u8 = 12;
 
 /// The items this build has. Listing them turns each one's switch on the

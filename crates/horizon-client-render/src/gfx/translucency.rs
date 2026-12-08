@@ -221,15 +221,16 @@ mod tests {
         }
     }
 
-    /// The reference: the sort the renderer had before item 9, on its own copy,
-    /// producing the same index list `Sorter::sort` does.
+    /// The reference: the sort the renderer had before item 9, literally — a
+    /// fresh list in mesh order, stable-sorted by descending distance — on its
+    /// own copy, producing the same index list `Sorter::sort` does.
     fn full_sort(centers: &[[f32; 3]], camera: [f32; 3]) -> Vec<u32> {
         let mut order: Vec<(u32, f32)> = centers
             .iter()
             .enumerate()
             .map(|(i, c)| (i as u32, key(*c, camera)))
             .collect();
-        order.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        order.sort_by(|a, b| b.1.total_cmp(&a.1));
         let mut indices = Vec::with_capacity(centers.len() * 6);
         for (quad, _) in order {
             let v = quad * 4;

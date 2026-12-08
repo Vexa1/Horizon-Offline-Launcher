@@ -726,7 +726,7 @@ pub struct MeshTables {
     /// does not.
     solid: Vec<bool>,
     /// By state: a section of it, with full faces on every side, draws nothing
-    /// (`Mesher::uniform_buried`): a plain culled cube with no block entity,
+    /// (`Mesher::buried_section`): a plain culled cube with no block entity,
     /// no emission and no fluid.
     buried: Vec<bool>,
     /// By state, bit `d` set where its occlusion face toward direction `d` is the
@@ -1256,6 +1256,34 @@ pub struct MeshScratch {
     /// is `isSolidRender` (`MeshTables::solid`).
     solid_rows: Vec<u32>,
 }
+/// Whether the layer of `other` that faces direction `d` is full faces: what
+/// `Padded::fill` puts in this section's border there, so a face toward it is
+/// culled. `d` is a `DIRECTIONS` index; the neighbour cell that meets this
+/// section is its own last layer in that direction (below: its top, north: its
+/// south, west: its east).
+fn facing_layer_is_full(other: &crate::chunk::Section, d: u8, full_faces: &[u8]) -> bool {
+    let opposite = DIRECTIONS[d as usize].2;
+    let full = |id: u32| full_faces.get(id as usize).copied().unwrap_or(0) >> opposite & 1 != 0;
+    if other.blocks.palette_len() == 1 {
+        return other.blocks.uniform().is_some_and(full);
+    }
+    for a in 0..16usize {
+        for b in 0..16usize {
+            let (x, y, z) = match d {
+                0 => (a, 15, b),
+                1 => (a, 0, b),
+                2 => (a, b, 15),
+                3 => (a, b, 0),
+                4 => (15, b, a),
+                _ => (0, b, a),
+            };
+            if !full(other.blocks.get(y << 8 | z << 4 | x)) {
+                return false;
+            }
+        }
+    }
+    true
+}
 /// Fills `rows` with the padded section's `isSolidRender` blocks, one bit each (`MeshScratch::solid_rows`).
 fn solid_rows(pad: &Padded, solid: &[bool], rows: &mut Vec<u32>) {
     rows.clear();
@@ -1678,7 +1706,7 @@ impl Mesher<'_> {
         scratch: &mut MeshScratch,
     ) -> SectionMesh {
         let buried = mathopt::enabled(mathopt::BURIED)
-            && self.uniform_buried(region, region[1][1].expect("centre chunk"), sy);
+            && self.buried_section(region, region[1][1].expect("centre chunk"), sy);
         if buried && !mathopt::verify_section(mathopt::BURIED) {
             let mut out = out;
             out.clear();
@@ -1696,13 +1724,19 @@ impl Mesher<'_> {
                 || !out.block_entities.is_empty()
                 || !out.lights.is_empty()
                 || out.visibility != 0
+                || out.sides.quads() != 0
+                || !out.solid_tints.is_empty()
+                || !out.sprite_layers.is_empty()
+                || out.bounds.is_some()
             {
                 crate::math_mismatch!(
                     mathopt::BURIED,
-                    "{drawn} vertices, {} block entities, {} lights and visibility {:x} where the fast path saw none",
+                    "{drawn} vertices, {} block entities, {} lights, visibility {:x}, {} side quads and bounds {} where the fast path saw none",
                     out.block_entities.len(),
                     out.lights.len(),
-                    out.visibility
+                    out.visibility,
+                    out.sides.quads(),
+                    out.bounds.is_some()
                 );
             }
         }
@@ -1896,42 +1930,49 @@ impl Mesher<'_> {
         out
     }
     /// Item 12: whether this section would draw nothing at all. Every block of
-    /// it is a plain culled cube (`MeshTables::buried`: a full face on each of
-    /// its six sides, no block entity, no emission, no fluid, and this
-    /// resource set's model has a cull face on every quad), so every face
-    /// between two of its blocks is culled, and every face toward a neighbour
-    /// is culled when that neighbour's facing layer is a full face. The
-    /// neighbour layers are checked as whole sections (a uniform state), which
-    /// is the common case underground; anything else falls through to the full
-    /// mesher. A missing neighbour column is no obstacle: `Padded::fill`
-    /// continues this column's edge, which is the same opaque state.
-    fn uniform_buried(&self, region: &[[Option<&Chunk>; 3]; 3], center: &Chunk, sy: i32) -> bool {
+    /// it must be a plain culled cube (`MeshTables::buried`: a full face on
+    /// each of its six sides, no block entity, no emission, no fluid, and this
+    /// resource set's model has a cull face on every quad), and every cell of
+    /// the six facing neighbour layers must have the matching full face. Then
+    /// every face between two blocks is culled, the section has no open cell
+    /// (so no visible face and a zero VisGraph), and there is no block entity,
+    /// fluid or light to record. Mixed sections qualify as long as every state
+    /// in them does: stone with ore, or several deepslate variants.
+    ///
+    /// Neighbour layers are resolved through `Chunk::section_at`, the same
+    /// lookup `Padded::fill` uses, so the decision and the fill cannot
+    /// disagree: a missing chunk continues this column's edge column
+    /// (`continue`, and this section's own blocks are buried cubes, so that
+    /// edge is a full face), while the column's own ends read air (`false`).
+    fn buried_section(&self, region: &[[Option<&Chunk>; 3]; 3], center: &Chunk, sy: i32) -> bool {
         let Some(section) = center.sections.get(sy as usize) else {
             return false;
         };
-        // `palette_len` is O(1); `uniform` may scan a container's words, so it
-        // is asked only where a single entry could answer it.
-        if section.blocks.palette_len() != 1 {
-            return false;
-        }
-        let Some(id) = section.blocks.uniform() else {
-            return false;
+        let buried = |id: u32| {
+            self.tables
+                .buried
+                .get(id as usize)
+                .copied()
+                .unwrap_or(false)
         };
-        if !self
-            .tables
-            .buried
-            .get(id as usize)
-            .copied()
-            .unwrap_or(false)
-        {
+        // A single state or a list palette answers without reading the 4,096
+        // cells; the global palette's stored ids are the states, so they are
+        // read. The list check is conservative: an unused entry also has to
+        // be a buried cube.
+        if section.blocks.palette_len() == 1 {
+            if !section.blocks.uniform().is_some_and(buried) {
+                return false;
+            }
+        } else if let Some(palette) = section.blocks.palette() {
+            if !palette.iter().all(|&id| buried(id)) {
+                return false;
+            }
+        } else if !(0..4096).all(|i| buried(section.blocks.get(i))) {
             return false;
         }
         let base_y = center.min_y() + sy * 16;
         // Direction order as `DIRECTIONS`: down, up, north (-z), south (+z),
-        // west (-x), east (+x). `section_at` is how `Padded::fill` resolves a
-        // block outside this section, so it is asked here too: a missing
-        // column continues this column's edge (`continue`, and the edge is
-        // this uniform state), while the column's own ends read air (`false`).
+        // west (-x), east (+x).
         const NEIGHBOURS: [(u8, i32, i32, i32); 6] = [
             (0, 0, -1, 0),
             (1, 0, 1, 0),
@@ -1941,26 +1982,13 @@ impl Mesher<'_> {
             (5, 1, 0, 0),
         ];
         for (d, dx, dy, dz) in NEIGHBOURS {
-            let opposite = DIRECTIONS[d as usize].2;
             let Some(chunk) = region[(dz + 1) as usize][(dx + 1) as usize] else {
                 continue;
             };
             let Ok(other) = chunk.section_at(base_y + dy * 16) else {
                 return false;
             };
-            if other.blocks.palette_len() != 1 {
-                return false;
-            }
-            let Some(other_id) = other.blocks.uniform() else {
-                return false;
-            };
-            let faces = self
-                .tables
-                .full_faces
-                .get(other_id as usize)
-                .copied()
-                .unwrap_or(0);
-            if faces >> opposite & 1 == 0 {
+            if !facing_layer_is_full(other, d, &self.tables.full_faces) {
                 return false;
             }
         }

@@ -587,7 +587,7 @@ impl StateModels {
     /// Whether the only model `state` can draw is a cube whose every quad has
     /// a cull face. The mesher then emits a face only where
     /// `shouldRenderFace` allows it, so a section of such blocks whose face
-    /// neighbours are full faces draws nothing at all (`Mesher::uniform_buried`).
+    /// neighbours are full faces draws nothing at all (`Mesher::buried_section`).
     /// A pack's model with an unculled quad (a decal that is always drawn)
     /// makes this false, and the shortcut stays off.
     pub fn plain_culled_cube(&self, state: BlockStateId) -> bool {

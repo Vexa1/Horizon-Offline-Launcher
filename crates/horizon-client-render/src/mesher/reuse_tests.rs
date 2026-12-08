@@ -551,9 +551,10 @@ fn region_of(chunks: &[Chunk]) -> [[Option<&Chunk>; 3]; 3] {
 }
 
 /// Item 12 with prepared resources: a section the shortcut takes draws
-/// nothing in the full mesher either, a section it declines is the same, and
-/// a light sealed inside stone is still recorded (which is why no cell may be
-/// skipped before that bookkeeping).
+/// nothing in the full mesher either (uniform stone, and stone with one ore),
+/// a hole in a facing layer or air above makes it decline and draw that face,
+/// and a light sealed inside stone is still recorded (which is why no cell may
+/// be skipped before that bookkeeping).
 #[test]
 #[ignore = "requires prepared 26.3 resources (HORIZON_MESH_TEST_RESOURCES or .local/horizon-client/26.3)"]
 fn buried_sections_draw_nothing_and_keep_their_lights() {
@@ -606,7 +607,7 @@ fn buried_sections_draw_nothing_and_keep_their_lights() {
     chunks[4] = center;
 
     assert!(
-        mesher.uniform_buried(&region_of(&chunks), &chunks[4], 1),
+        mesher.buried_section(&region_of(&chunks), &chunks[4], 1),
         "a stone section between stone sections is buried"
     );
     let fast = mesher.mesh_reusing(
@@ -637,15 +638,26 @@ fn buried_sections_draw_nothing_and_keep_their_lights() {
     );
     assert_eq!(reference.visibility, 0);
 
-    // One coal ore in the stone: not uniform, so the shortcut declines, and
-    // the full mesher still draws nothing (every face of the ore is culled).
+    // One coal ore in the stone: every state in the section is still a buried
+    // cube, so the shortcut takes it, and the full mesher agrees it draws
+    // nothing (every face of the ore is culled by the stone around it).
     let mut blocks = [stone; 4096];
     blocks[8 << 8 | 8 << 4 | 8] = coal;
     chunks[4].sections[1] = Arc::new(Section {
         blocks: Section::from_blocks(&blocks),
         ..Default::default()
     });
-    assert!(!mesher.uniform_buried(&region_of(&chunks), &chunks[4], 1));
+    assert!(
+        mesher.buried_section(&region_of(&chunks), &chunks[4], 1),
+        "stone with one ore is still all buried cubes"
+    );
+    let fast = mesher.mesh_reusing(
+        &region_of(&chunks),
+        1,
+        SectionMesh::default(),
+        &mut MeshScratch::default(),
+    );
+    assert!(fast.solid.is_empty() && fast.translucent.is_empty());
     let ore = mesher.mesh_reusing_rows(
         &region_of(&chunks),
         1,
@@ -661,7 +673,7 @@ fn buried_sections_draw_nothing_and_keep_their_lights() {
         blocks: Section::from_blocks(&blocks),
         ..Default::default()
     });
-    assert!(!mesher.uniform_buried(&region_of(&chunks), &chunks[4], 1));
+    assert!(!mesher.buried_section(&region_of(&chunks), &chunks[4], 1));
     let lit = mesher.mesh_reusing(
         &region_of(&chunks),
         1,
@@ -671,9 +683,33 @@ fn buried_sections_draw_nothing_and_keep_their_lights() {
     assert!(lit.solid.is_empty() && lit.translucent.is_empty());
     assert_eq!(lit.lights, vec![([8, MIN_Y + 24, 8], glowstone)]);
 
+    // One hole in the facing layer below: that face shows, so the shortcut
+    // must not fire and the full mesher must draw it.
+    let mut holed = [stone; 4096];
+    holed[15 << 8 | 8 << 4 | 8] = 0;
+    chunks[4].sections[0] = Arc::new(Section {
+        blocks: Section::from_blocks(&holed),
+        ..Default::default()
+    });
+    assert!(!mesher.buried_section(&region_of(&chunks), &chunks[4], 1));
+    let hole = mesher.mesh_reusing(
+        &region_of(&chunks),
+        1,
+        SectionMesh::default(),
+        &mut MeshScratch::default(),
+    );
+    assert!(
+        !hole.solid.is_empty(),
+        "the face under the hole in the layer below is missing"
+    );
+    chunks[4].sections[0] = Arc::new(Section {
+        blocks: Section::from_blocks(&[stone; 4096]),
+        ..Default::default()
+    });
+
     // Air above: the top faces show, so the shortcut must not fire.
     chunks[4].sections[2] = Arc::new(Section::default());
-    assert!(!mesher.uniform_buried(&region_of(&chunks), &chunks[4], 1));
+    assert!(!mesher.buried_section(&region_of(&chunks), &chunks[4], 1));
     let open = mesher.mesh_reusing(
         &region_of(&chunks),
         1,
