@@ -298,8 +298,8 @@ impl Sampler {
             );
             *self = Self::new_at(now);
         }
-        // The phases this thread recorded since the frame before, which the
-        // next window is not theirs if this frame starts one.
+        // The phases this thread recorded since the frame before: not this
+        // window's if this frame starts one.
         let phases = take_phases();
         let contiguous = self.last.is_some();
         self.last = Some(now);
