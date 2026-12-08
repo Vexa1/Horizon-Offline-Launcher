@@ -62,6 +62,106 @@ pub fn scenes(scenario: &str) -> Option<Vec<Scene>> {
     }
 }
 
+/// Whether `HORIZON_BENCH` asks for the benchmark: `1`, `on`, `yes` or `true`
+/// (any case, spaces around it).
+pub fn requested(value: Option<&str>) -> bool {
+    value.is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "1" | "on" | "yes" | "true"
+        )
+    })
+}
+
+/// `HORIZON_BENCH_DISTANCES`, the render distances to fly each scene at
+/// (`"4,8,12"`). Without it, the distance the game was started with, once.
+fn distances() -> Vec<Option<u32>> {
+    parse_distances(std::env::var("HORIZON_BENCH_DISTANCES").ok().as_deref())
+}
+
+fn parse_distances(value: Option<&str>) -> Vec<Option<u32>> {
+    let mut wanted: Vec<Option<u32>> = value
+        .into_iter()
+        .flat_map(|v| v.split(','))
+        .filter_map(|d| d.trim().parse::<u32>().ok())
+        .filter(|d| (2..=horizon_client::options_file::MAX_RENDER_DISTANCE as u32).contains(d))
+        .map(Some)
+        .collect();
+    if wanted.is_empty() {
+        wanted.push(None);
+    }
+    wanted
+}
+
+/// A scene's frame times, for the CSV beside the report.
+struct SceneFrames {
+    phase: String,
+    frame_ms: Vec<f32>,
+    cpu_ms: Vec<f32>,
+    gpu_ms: Vec<f32>,
+}
+
+/// Writes the frame times of every scene beside the report: one row a frame,
+/// so a run can be plotted or compared without the game.
+fn write_frames(report: &Path, scenes: &[SceneFrames]) -> std::io::Result<PathBuf> {
+    let name = report.file_stem().map_or_else(
+        || "horizon-benchmark".to_owned(),
+        |s| s.to_string_lossy().into_owned(),
+    );
+    let path = report.with_file_name(format!("{name}-frames.csv"));
+    let mut text = String::from("scene,frame,frame_ms,cpu_ms,gpu_ms\n");
+    for scene in scenes {
+        for (i, frame) in scene.frame_ms.iter().enumerate() {
+            let cpu = scene.cpu_ms.get(i).copied().unwrap_or(f32::NAN);
+            let gpu = scene.gpu_ms.get(i).copied().unwrap_or(f32::NAN);
+            text.push_str(&format!("{},{i},{frame},{cpu},{gpu}\n", scene.phase));
+        }
+    }
+    std::fs::write(&path, text)?;
+    Ok(path)
+}
+
+/// The figures the release notes quote, on the console as well as in the
+/// report: one line a scene, then the start and the draw counts.
+fn print_summary(
+    report: &Report,
+    title_ms: f64,
+    world_ms: f64,
+    draws: &[(String, u64, u64)],
+    path: &Path,
+    frames_path: Option<&Path>,
+) {
+    for scene in &report.frames {
+        println!(
+            "Horizon benchmark: {} {} fps avg, 1% low {}, 0.1% low {}, p50 {} ms, p99 {} ms, max {} ms ({} frames)",
+            scene.phase,
+            scene.avg_fps,
+            scene.low_1pct_fps,
+            scene.low_01pct_fps,
+            scene.p50_ms,
+            scene.p99_ms,
+            scene.max_ms,
+            scene.frames,
+        );
+    }
+    println!(
+        "Horizon benchmark: title at {:.1} s, world ready at {:.1} s",
+        title_ms / 1000.0,
+        world_ms / 1000.0
+    );
+    for (phase, calls, sections) in draws {
+        println!("Horizon benchmark: {phase} draws {calls} calls a frame over {sections} sections");
+    }
+    match frames_path {
+        Some(frames) => println!(
+            "Horizon benchmark: report {}, frame times {}",
+            path.display(),
+            frames.display()
+        ),
+        None => println!("Horizon benchmark: report {}", path.display()),
+    }
+}
+
 /// What the game knows about the run before it starts.
 pub struct Setup {
     pub scenario: String,
@@ -193,6 +293,12 @@ fn run(control: &Control, setup: Setup) -> Result<PathBuf, String> {
 
     replace_world(&setup.game_dir)?;
     control.call(&format!("open {WORLD} {SEED} creative"))?;
+    // `HORIZON_BENCH_DISTANCES`: the first distance is set as the world opens,
+    // so its load is timed at that distance.
+    let distances = distances();
+    if let Some(Some(distance)) = distances.first() {
+        control.call(&format!("render-distance {distance}"))?;
+    }
     // The world opens on a worker: its folder may not exist yet when `open` replies.
     std::fs::create_dir_all(setup.game_dir.join("saves").join(WORLD)).map_err(|e| e.to_string())?;
     std::fs::write(
@@ -201,10 +307,37 @@ fn run(control: &Control, setup: Setup) -> Result<PathBuf, String> {
     )
     .map_err(|e| e.to_string())?;
     let loaded = wait_loaded(control, |_| true)?;
-    report.metric("startup.world_ms", &[ms(loaded - setup.started)]);
+    let world_ms = ms(loaded - setup.started);
+    report.metric("startup.world_ms", &[world_ms]);
 
+    // Every distance a scene flies at, in order; one scene each without
+    // `HORIZON_BENCH_DISTANCES`.
+    let mut planned = Vec::with_capacity(distances.len() * scenes.len());
+    for &distance in &distances {
+        for &scene in &scenes {
+            planned.push((distance, scene));
+        }
+    }
+    let mut frames_of = Vec::with_capacity(planned.len());
+    let mut draws = Vec::with_capacity(planned.len());
+    // The first distance was applied as the world opened.
+    let mut applied = distances.first().copied();
     let mut steady = Vec::new();
-    for (name, start, end, pitch) in scenes {
+    for (distance, (name, start, end, pitch)) in planned {
+        if applied != Some(distance) {
+            // Another distance: re-stream the world at it before its first scene.
+            if let Some(d) = distance {
+                control.call(&format!("render-distance {d}"))?;
+            }
+            wait_loaded(control, |_| true)?;
+            applied = Some(distance);
+        }
+        let phase = if distances.len() > 1 {
+            format!("rd{}-{name}", distance.unwrap_or(0))
+        } else {
+            name.to_owned()
+        };
+        let name = phase.as_str();
         control.call("time 6000")?;
         let meshed = control.status()["meshed_sections"].as_f64().unwrap_or(0.0);
         let generated = control.status()["generated_chunks"].as_f64().unwrap_or(0.0);
@@ -255,21 +388,32 @@ fn run(control: &Control, setup: Setup) -> Result<PathBuf, String> {
                 .map(|v| v as f32)
                 .collect()
         };
-        let frames = Frames::of(
-            name,
-            0,
-            &series("frame_ms"),
-            &series("cpu_ms"),
-            &series("gpu_ms"),
-        )
-        .ok_or("the flight drew no frames")?;
+        let frame_ms = series("frame_ms");
+        let cpu_ms = series("cpu_ms");
+        let gpu_ms = series("gpu_ms");
+        let frames =
+            Frames::of(name, 0, &frame_ms, &cpu_ms, &gpu_ms).ok_or("the flight drew no frames")?;
         report.metric(&format!("fps.{name}.avg_fps"), &[frames.avg_fps]);
         report.metric(&format!("fps.{name}.low_1pct_fps"), &[frames.low_1pct_fps]);
         report.metric(
             &format!("fps.{name}.low_01pct_fps"),
             &[frames.low_01pct_fps],
         );
+        frames_of.push(SceneFrames {
+            phase: name.to_owned(),
+            frame_ms,
+            cpu_ms,
+            gpu_ms,
+        });
         report.frames.push(frames);
+        // What the scene cost to submit: the report's figures are the frame
+        // times of the flight, its draw calls the last frame's.
+        let renderer = &control.status()["renderer"];
+        let calls = renderer["section_draw_calls"].as_u64().unwrap_or(0);
+        let sections = renderer["drawn_sections"].as_u64().unwrap_or(0);
+        report.metric(&format!("draws.{name}.calls"), &[calls as f64]);
+        report.metric(&format!("draws.{name}.sections"), &[sections as f64]);
+        draws.push((name.to_owned(), calls, sections));
     }
 
     let status = control.status();
@@ -312,9 +456,24 @@ fn run(control: &Control, setup: Setup) -> Result<PathBuf, String> {
         report.metric("game.binary_bytes", &[meta.len() as f64]);
     }
     crate::telemetry::keep_benchmark(&crate::logging::game_home(), &report);
-    report
+    let title_ms = report
+        .metrics
+        .get("startup.title_ms")
+        .map(|s| s.mean)
+        .unwrap_or(0.0);
+    let path = report
         .write_to(&setup.game_dir.join("benchmarks"))
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let frames_path = write_frames(&path, &frames_of).ok();
+    print_summary(
+        &report,
+        title_ms,
+        world_ms,
+        &draws,
+        &path,
+        frames_path.as_deref(),
+    );
+    Ok(path)
 }
 
 /// Removes the previous run's world, never one the benchmark didn't create.
@@ -477,6 +636,62 @@ mod tests {
         assert_eq!(scenes("standard").unwrap().len(), 4);
         assert_eq!(scenes("ocean").unwrap()[0].0, "ocean");
         assert!(scenes("nether").is_none());
+    }
+
+    /// `HORIZON_BENCH` asks for the run only with a truthy value.
+    #[test]
+    fn the_benchmark_is_asked_for_by_a_truthy_variable() {
+        for on in ["1", "on", " YES ", "True"] {
+            assert!(requested(Some(on)), "{on}");
+        }
+        for off in ["", "0", "off", "2", "bench"] {
+            assert!(!requested(Some(off)), "{off}");
+        }
+        assert!(!requested(None));
+    }
+
+    /// The distance list: commas, spaces and values the option refuses are
+    /// dropped; asking for nothing keeps the launched distance.
+    #[test]
+    fn distances_come_from_a_list() {
+        assert_eq!(parse_distances(None), [None]);
+        assert_eq!(parse_distances(Some("  ")), [None]);
+        assert_eq!(
+            parse_distances(Some("4, 8 ,12")),
+            [Some(4), Some(8), Some(12)]
+        );
+        assert_eq!(parse_distances(Some("1,129,x,8")), [Some(8)]);
+    }
+
+    /// The CSV has a row a frame, one column a series, and skips a frame the
+    /// GPU never timed.
+    #[test]
+    fn the_frame_csv_is_one_row_a_frame() {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-bench-frames-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let report = dir.join("horizon-game-standard-20261208.json");
+        let scenes = [SceneFrames {
+            phase: "village".to_owned(),
+            frame_ms: vec![20.0, 21.5],
+            cpu_ms: vec![12.0, 12.5],
+            gpu_ms: vec![18.0],
+        }];
+        let path = write_frames(&report, &scenes).unwrap();
+        assert_eq!(
+            path.file_name().unwrap(),
+            "horizon-game-standard-20261208-frames.csv"
+        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "scene,frame,frame_ms,cpu_ms,gpu_ms");
+        assert_eq!(lines[1], "village,0,20,12,18");
+        assert_eq!(lines[2], "village,1,21.5,12.5,NaN");
+        assert_eq!(lines.len(), 3);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

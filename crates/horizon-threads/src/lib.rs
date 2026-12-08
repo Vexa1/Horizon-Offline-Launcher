@@ -4,6 +4,7 @@
 /// The game window's boot screen, before wgpu's first frame paints over it.
 #[cfg(target_os = "windows")]
 pub mod boot_paint;
+pub mod count_alloc;
 pub mod heap_census;
 pub mod jobs;
 pub mod process_memory;
@@ -341,9 +342,11 @@ pub fn catch_stop_signals() {}
 /// World generation, meshing and the tick allocate and free small blocks on
 /// every worker at once; the system heaps serialise them (Windows' heap was
 /// 16% of a chunk's generation time), mimalloc keeps a heap per thread.
-pub type Allocator = mimalloc::MiMalloc;
+/// Its counters are how `HORIZON_PROFILE` reports allocations a frame
+/// (`count_alloc`): off, they cost one relaxed load an allocation.
+pub type Allocator = count_alloc::CountingAlloc;
 /// The game's mimalloc allocator.
-pub const ALLOCATOR: Allocator = mimalloc::MiMalloc;
+pub const ALLOCATOR: Allocator = count_alloc::CountingAlloc;
 
 /// The global allocator of a build with the `alloc-census` feature: live
 /// heap bytes by startup step and thread, for `horizon-ctl memory`.

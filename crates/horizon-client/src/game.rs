@@ -769,6 +769,13 @@ impl Options {
             session_file: std::env::var("HORIZON_SESSION_FILE").ok(),
             session_stdin: false,
         };
+        // `HORIZON_BENCH=1`: the same run `--benchmark standard` makes, for a
+        // game started by the launcher or a script.
+        if o.benchmark.is_none()
+            && crate::benchmark::requested(std::env::var("HORIZON_BENCH").ok().as_deref())
+        {
+            o.benchmark = Some("standard".to_owned());
+        }
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--help" | "-h" => {
@@ -17138,6 +17145,17 @@ impl Game<'_> {
         mut event: WindowEvent,
         origin: input_trace::InputOrigin,
     ) {
+        // `HORIZON_PROFILE`: how much of a frame the window's input takes (not a
+        // redraw, which is the frame itself).
+        let input_event = matches!(
+            &event,
+            WindowEvent::KeyboardInput { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::Ime(..)
+        );
+        let _input = input_event.then(|| crate::profile::timer("input"));
         // A headless game has no window: its events (the frame, the control socket's input)
         // carry `WindowId::dummy()`.
         let ours = match &self.window {

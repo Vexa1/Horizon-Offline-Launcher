@@ -147,9 +147,26 @@ impl On<'_> {
         descriptor: &wgpu::RenderPipelineDescriptor<'_>,
     ) -> wgpu::RenderPipeline {
         let key = format!("{descriptor:?}");
-        self.reuse.render.get(key, self.generation, || {
+        // `HORIZON_PROFILE`: how long each pipeline took to compile, or that
+        // this build kept it (`Reuse`). Off, one relaxed load a pipeline.
+        let started = crate::profile::on().then(std::time::Instant::now);
+        let made = std::cell::Cell::new(false);
+        let pipeline = self.reuse.render.get(key, self.generation, || {
+            made.set(true);
             self.device.create_render_pipeline(descriptor)
-        })
+        });
+        if let Some(started) = started {
+            let label = descriptor.label.unwrap_or("unnamed");
+            if made.get() {
+                log::info!(
+                    "Horizon pipeline: {label} compiled in {:.1} ms",
+                    started.elapsed().as_secs_f32() * 1000.0
+                );
+            } else {
+                log::info!("Horizon pipeline: {label} kept");
+            }
+        }
+        pipeline
     }
 }
 

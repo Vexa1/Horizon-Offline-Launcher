@@ -109,6 +109,7 @@ pub mod skins;
 pub mod sound_engine;
 pub mod sound_events;
 pub mod sound_preview;
+pub mod profile;
 pub mod spans;
 pub mod split_layout;
 pub mod split_map;

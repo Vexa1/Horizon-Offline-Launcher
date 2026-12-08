@@ -236,6 +236,14 @@ jobs:
           The Horizon game client (horizon-client) and its preparer (horizon-prepare) for Intel Macs on macOS 10.15.7 (Catalina), built with launcher $VERSION.
 
           The launcher installs this build by itself (Versions, or when you press Play); there is nothing to download here by hand.
+
+          ## Measuring this build
+
+          HORIZON_PROFILE=1 logs every 2 s: average FPS, the 1% and 0.1% lows, frame-time percentiles, draw calls, triangles, vertices, bytes uploaded, allocations a frame, resident memory and the slowest phases of a frame. HORIZON_PROFILE_SECS sets the interval (0.5 to 60 s).
+
+          HORIZON_BENCH=1 runs the game's fixed benchmark (world seed 1234, four scripted flights), prints a summary, and writes a report plus a frame-time CSV to benchmarks/ in the game folder. HORIZON_BENCH_DISTANCES=4,8,12 flies each scene at those distances. On macOS, launchctl setenv HORIZON_PROFILE 1 (or HORIZON_BENCH) reaches a game the launcher starts; launchctl unsetenv turns it off.
+
+          Both are off by default and change nothing when unset: the profiler costs one relaxed load a frame, and the benchmark only runs when asked for.
           EOF
           cat > launcher-notes.md <<EOF
           Horizon Offline Launcher $VERSION for Intel Macs running macOS 10.15.7 (Catalina) or later.
@@ -245,6 +253,8 @@ jobs:
           Prepare needs Java 25: install Liberica JDK 25 (BellSoft builds it for macOS 10.12 and later) before pressing Prepare. The launcher installs the matching game build from this repository by itself.
 
           Every Play starts the game at the settings this Mac can run: render distance 2, simulation distance 5, Fast graphics, clouds off, minimal particles, smooth lighting off, biome blend 0, mipmaps 0, entity distance 0.5, entity shadows off, VSync on, 60 FPS cap. The launcher writes them into options.txt before each start; only values change, the Video Settings screen still changes them and the next Play restores these.
+
+          The game now has its own measurement: HORIZON_PROFILE=1 logs a frame budget every 2 s, and HORIZON_BENCH=1 flies the fixed benchmark and writes a report and frame times. Both are off unless set, and launchctl setenv reaches a game the launcher starts.
           EOF
 
           # What changed and why, from the commits since the last launcher release (through the

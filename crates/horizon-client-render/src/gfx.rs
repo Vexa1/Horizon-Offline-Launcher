@@ -1100,6 +1100,8 @@ pub struct Renderer {
     pub last_wait: std::time::Duration,
     /// CPU time of the last `render`, waits excluded.
     pub last_encode: std::time::Duration,
+    /// Bytes uploaded when the last profiled frame ran (`HORIZON_PROFILE`).
+    profile_uploaded: crate::profile::Uploaded,
     /// What the system says about the window's display, watched only while HDR output
     /// is on; before `window`, so it's dropped first.
     display: DisplayWatch,
@@ -4802,6 +4804,7 @@ impl Renderer {
             lightmap_pixels: [0; 16 * 16 * 4],
             last_wait: std::time::Duration::ZERO,
             last_encode: std::time::Duration::ZERO,
+            profile_uploaded: crate::profile::Uploaded::default(),
             window,
             device,
             reuse,
@@ -7605,6 +7608,14 @@ impl Renderer {
     }
     /// `checks`: the error scopes of a scaled screenshot's frame, checked before its PNG is written.
     fn draw_frame(&mut self, frame: &Frame, checks: Option<GpuChecks>) -> Result<bool> {
+        // A screenshot's own offscreen frame is not one of the frame rate's, and
+        // neither is a title frame's loading screen (`HORIZON_PROFILE`).
+        let profiled = checks.is_none() && !frame.title && crate::profile::on();
+        let allocated = if profiled {
+            crate::profile::allocations()
+        } else {
+            0
+        };
         // Its steps as spans (HORIZON_SPIKES): each lap names the step that just ended.
         let mut laps = crate::spans::laps();
         let landing = Instant::now();
@@ -11370,6 +11381,8 @@ impl Renderer {
             if first_frame {
                 startup_step(format_args!("presenting the first frame"));
             }
+            // `HORIZON_PROFILE`: the display's own wait (VSync), a frame's present time.
+            let _present = crate::profile::timer("present");
             self.queue.present(surface_frame);
             if self.hdr.is_some()
                 && let Some(marker) = self.hdr_marker.take()
@@ -11395,6 +11408,25 @@ impl Renderer {
         self.queue.take_waited();
         self.last_encode = started.elapsed().saturating_sub(self.last_wait);
         let _ = self.started;
+        if profiled {
+            // Indexed quads: six indices a quad, three a triangle.
+            let indices: u64 = self
+                .draws
+                .iter()
+                .map(|d| u64::from(d[0]))
+                .chain(self.translucent_draws.iter().map(|d| u64::from(d.2[0])))
+                .sum();
+            crate::profile::frame(crate::profile::Frame {
+                cpu_ms: self.last_encode.as_secs_f32() * 1000.0,
+                gpu_ms: self.gpu_times.last().copied(),
+                draw_calls: section_draw_calls as u32,
+                draws: (self.draws.len() + self.translucent_draws.len()) as u32,
+                triangles: indices / 3,
+                vertices: indices,
+                bytes: self.profile_uploaded.take(self.uploaded_bytes),
+                allocations: crate::profile::allocations().saturating_sub(allocated),
+            });
+        }
         self.visible = visible;
         self.visible_lods = visible_lods;
         self.shadow_visible = shadow_visible;

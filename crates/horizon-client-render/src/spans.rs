@@ -81,32 +81,58 @@ pub fn time<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
 #[must_use = "the span ends when the guard is dropped"]
 pub struct Guard {
     open: Option<(&'static str, Instant, Option<Duration>, u8)>,
+    /// Whether the span is kept: spans on for this thread, or the profiler.
+    kept: bool,
+    /// Whether this span is one of the thread's (not only the profiler's).
+    recorded: bool,
     _heap: Option<horizon_threads::heap_census::Tag>,
 }
 /// Start a span named `name` that ends when the returned [`Guard`] is dropped.
 #[inline]
 pub fn guard(name: &'static str) -> Guard {
     let _heap = horizon_threads::heap_tag(name);
-    if !recording_here() {
-        return Guard { open: None, _heap };
+    let recorded = recording_here();
+    // The profiler (`HORIZON_PROFILE`) sums the same spans without keeping them.
+    let profiled = crate::profile::on();
+    if !recorded && !profiled {
+        return Guard {
+            open: None,
+            kept: false,
+            recorded: false,
+            _heap,
+        };
     }
-    let depth = DEPTH.with(|d| d.replace(d.get().saturating_add(1)));
+    let depth = if recorded {
+        DEPTH.with(|d| d.replace(d.get().saturating_add(1)))
+    } else {
+        0
+    };
     Guard {
         open: Some((name, Instant::now(), cpu_if_enabled(), depth)),
+        kept: true,
+        recorded,
         _heap,
     }
 }
 impl Drop for Guard {
     fn drop(&mut self) {
+        if !self.kept {
+            return;
+        }
         let Some((name, started, cpu, depth)) = self.open.take() else {
             return;
         };
         let ms = started.elapsed().as_secs_f32() * 1000.0;
+        if !self.recorded {
+            crate::profile::note(name, ms);
+            return;
+        }
         let cpu_ms = cpu
             .and_then(|start| Some((thread_cpu()?, start)))
             .map_or(ms, |(end, start)| (end - start).as_secs_f32() * 1000.0);
         DEPTH.with(|d| d.set(depth));
         trace::span(name, started, ms);
+        crate::profile::note(name, ms);
         push(Span {
             name,
             ms,
@@ -172,35 +198,56 @@ pub fn take_notes() -> Vec<(f32, String)> {
     notes
 }
 /// Consecutive steps of one function timed as spans: each [`Laps::lap`] records the time since
-/// the previous one (or since [`laps`]) under its name. Nothing is read while spans are off.
-pub struct Laps(Option<(Instant, Option<Duration>)>);
+/// the previous one (or since [`laps`]) under its name. Nothing is read while spans are off;
+/// the profiler (`HORIZON_PROFILE`) sums the same steps without keeping them.
+pub struct Laps {
+    started: Option<(Instant, Option<Duration>)>,
+    /// Whether the steps are kept as spans.
+    recorded: bool,
+    /// Whether the steps are summed for the profiler.
+    profiled: bool,
+}
 /// Start timing the steps of a function (see [`Laps`]).
 #[inline]
 pub fn laps() -> Laps {
-    Laps(recording_here().then(|| (Instant::now(), cpu_if_enabled())))
+    let recorded = recording_here();
+    let profiled = crate::profile::on();
+    Laps {
+        started: (recorded || profiled).then(|| (Instant::now(), cpu_if_enabled())),
+        recorded,
+        profiled,
+    }
 }
 impl Laps {
     /// Record the step that just ended under `name`, and start the next.
     #[inline]
     pub fn lap(&mut self, name: &'static str) {
-        let Some((started, cpu)) = &mut self.0 else {
+        let Some((started, cpu)) = &mut self.started else {
             return;
         };
         let now = Instant::now();
-        let now_cpu = cpu.and_then(|_| thread_cpu());
         let ms = (now - *started).as_secs_f32() * 1000.0;
-        let cpu_ms = now_cpu
-            .zip(*cpu)
-            .map_or(ms, |(end, start)| (end - start).as_secs_f32() * 1000.0);
-        let depth = DEPTH.with(Cell::get);
-        trace::span(name, *started, ms);
-        push(Span {
-            name,
-            ms,
-            cpu_ms,
-            depth,
-        });
-        (*started, *cpu) = (now, now_cpu);
+        if self.profiled {
+            crate::profile::note(name, ms);
+        }
+        if self.recorded {
+            let now_cpu = cpu.and_then(|_| thread_cpu());
+            let cpu_ms = now_cpu
+                .zip(*cpu)
+                .map_or(ms, |(end, start)| (end - start).as_secs_f32() * 1000.0);
+            let depth = DEPTH.with(Cell::get);
+            trace::span(name, *started, ms);
+            push(Span {
+                name,
+                ms,
+                cpu_ms,
+                depth,
+            });
+            *cpu = now_cpu;
+        } else {
+            *cpu = None;
+        }
+        *started = now;
     }
 }
 /// The CPU time this thread has used, where the platform tells it: a tick
@@ -573,11 +620,16 @@ pub mod startup {
     /// A moment of the start: the title drawn, the world in view.
     #[inline]
     pub fn mark(name: &'static str) {
+        let now = Instant::now();
         if on() {
             write(format_args!(
                 r#""ph":"i","s":"g","name":"{name}","ts":{}"#,
-                micros(Instant::now())
+                micros(now)
             ));
+        }
+        // The same moment as a log line, so a start can be timed without a trace.
+        if crate::profile::on() {
+            log::info!("Horizon startup: {name} at {} ms", micros(now) / 1000);
         }
     }
 
