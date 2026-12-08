@@ -254,7 +254,7 @@ jobs:
 
           Every Play starts the game at the settings this Mac can run: render distance 2, simulation distance 5, Fast graphics, clouds off, minimal particles, smooth lighting off, biome blend 0, mipmaps 0, entity distance 0.5, entity shadows off, VSync on, 60 FPS cap. The launcher writes them into options.txt before each start; only values change, the Video Settings screen still changes them and the next Play restores these.
 
-          The game now has its own measurement: HORIZON_PROFILE=1 logs a frame budget every 2 s, and HORIZON_BENCH=1 flies the fixed benchmark and writes a report and frame times. Both are off unless set, and launchctl setenv reaches a game the launcher starts.
+          The game now has its own measurement: HORIZON_PROFILE=1 logs a frame budget every 2 s, and HORIZON_BENCH=1 flies the fixed benchmark and writes a report and frame times. Both are off unless set, and launchctl setenv reaches a game the launcher starts once the launcher is reopened.
           EOF
 
           # What changed and why, from the commits since the last launcher release (through the
