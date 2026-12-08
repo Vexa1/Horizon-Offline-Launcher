@@ -79,6 +79,9 @@ pub struct Flight {
     from: Vec3,
     to: Vec3,
     pitch: f32,
+    /// Degrees the camera turns over the flight (`fly ... turn=360`), on top of
+    /// the direction it flies: 0 faces the way it goes.
+    turn: f32,
     started: Instant,
     seconds: f64,
     /// Reply with every frame time too (`fly ... PITCH raw`).
@@ -87,6 +90,20 @@ pub struct Flight {
     /// The world's smoothed tick time each frame (the F3 server line): the
     /// server thread's when single player runs on one.
     tick_ms: Vec<f32>,
+    /// The terrain draws and sections each frame, for the flight's median.
+    draws: Vec<u32>,
+    sections: Vec<u32>,
+}
+
+/// The middle of a flight's per-frame samples (the higher of two), so one
+/// outlier frame does not decide the scene's figure.
+fn median(values: &[u32]) -> u32 {
+    if values.is_empty() {
+        return 0;
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_unstable();
+    sorted[sorted.len() / 2]
 }
 
 impl Game<'_> {
@@ -96,17 +113,23 @@ impl Game<'_> {
             .integrated
             .as_ref()
             .map_or(self.debug_charts.smoothed_tick_ms, |s| s.smoothed_tick_ms());
+        let (draws, sections) = self.renderer.as_ref().map_or((0, 0), |r| {
+            (r.section_draw_calls as u32, r.drawn_sections as u32)
+        });
         let Some(flight) = self.flight.as_mut() else {
             return;
         };
         flight.tick_ms.push(tick_ms);
+        flight.draws.push(draws);
+        flight.sections.push(sections);
         let flight = &*flight;
         let t = (flight.started.elapsed().as_secs_f64() / flight.seconds).min(1.0);
         let (a, b) = (flight.from, flight.to);
         let d = [b.x - a.x, b.y - a.y, b.z - a.z];
         let at = Vec3::new(a.x + d[0] * t, a.y + d[1] * t, a.z + d[2] * t);
-        // Minecraft yaw: 0 faces +Z, 90 faces -X.
-        self.yaw = (-d[0]).atan2(d[2]).to_degrees() as f32;
+        // Minecraft yaw: 0 faces +Z, 90 faces -X; a turn adds to it over the
+        // flight, so the camera sweeps while it flies.
+        self.yaw = (-d[0]).atan2(d[2]).to_degrees() as f32 + flight.turn * t as f32;
         self.pitch = flight.pitch;
         if let Some(player) = self.player.as_mut() {
             player.position = at;
@@ -124,6 +147,10 @@ impl Game<'_> {
             let n = flight.tick_ms.len().max(1) as f32;
             summary["tick_ms"] = (flight.tick_ms.iter().sum::<f32>() / n).into();
             summary["tick_ms_max"] = flight.tick_ms.iter().copied().fold(0.0, f32::max).into();
+            // The flight's own draws, not whatever the camera ends on: a
+            // scene that ends over the sea would otherwise report its calls.
+            summary["section_draw_calls"] = median(&flight.draws).into();
+            summary["drawn_sections"] = median(&flight.sections).into();
             if flight.raw {
                 summary["frame_ms"] = self.frame_stats.frame_millis().into();
                 summary["cpu_ms"] = self.frame_stats.cpu_millis().into();
@@ -1144,16 +1171,25 @@ impl Game<'_> {
                 }
                 let n = |i: usize| -> Result<f64> { Ok(arg(i)?.parse()?) };
                 let pitch = words.get(8).map_or(Ok(10.0), |p| p.parse::<f32>())?;
+                let turn = words
+                    .get(8..)
+                    .unwrap_or_default()
+                    .iter()
+                    .find_map(|w| w.strip_prefix("turn="))
+                    .map_or(Ok(0.0), |v| v.parse::<f32>())?;
                 self.reset_frame_stats();
                 self.flight = Some(Flight {
                     from: Vec3::new(n(1)?, n(2)?, n(3)?),
                     to: Vec3::new(n(4)?, n(5)?, n(6)?),
                     pitch,
+                    turn,
                     started: Instant::now(),
                     seconds: n(7)?.max(0.1),
                     raw: words.get(9) == Some(&"raw"),
                     reply: reply.clone(),
                     tick_ms: Vec::new(),
+                    draws: Vec::new(),
+                    sections: Vec::new(),
                 });
                 Ok(None)
             }

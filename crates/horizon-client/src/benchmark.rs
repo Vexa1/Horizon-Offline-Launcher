@@ -22,33 +22,56 @@ pub const WORLD: &str = "horizon-benchmark";
 /// Written into the world so a later run only ever replaces its own world.
 const MARKER: &str = "horizon-benchmark.txt";
 
-/// A straight flight over terrain: name, start, end, pitch (`tools/graphics_bench.py`'s paths).
-type Scene = (&'static str, [f64; 3], [f64; 3], f64);
-pub const SCENES: [Scene; 4] = [
-    (
-        "village",
-        [-960.0, 125.0, 80.0],
-        [-960.0, 125.0, 272.0],
-        35.0,
-    ),
-    (
-        "forest",
-        [-1100.0, 120.0, -560.0],
-        [-1100.0, 120.0, -368.0],
-        25.0,
-    ),
-    (
-        "ocean",
-        [-300.0, 85.0, -420.0],
-        [-300.0, 85.0, -228.0],
-        10.0,
-    ),
-    (
-        "mountain",
-        [560.0, 260.0, 860.0],
-        [752.0, 260.0, 860.0],
-        30.0,
-    ),
+/// A flight over the benchmark world (`tools/graphics_bench.py`'s paths), and
+/// how far the camera turns over it.
+#[derive(Clone, Copy, Debug)]
+pub struct Scene {
+    pub name: &'static str,
+    pub from: [f64; 3],
+    pub to: [f64; 3],
+    pub pitch: f64,
+    /// Degrees the camera turns over the flight, added to the direction it
+    /// flies: 0 faces the way it goes, 360 sweeps the whole horizon once.
+    pub turn: f64,
+}
+pub const SCENES: [Scene; 5] = [
+    Scene {
+        name: "village",
+        from: [-960.0, 125.0, 80.0],
+        to: [-960.0, 125.0, 272.0],
+        pitch: 35.0,
+        turn: 0.0,
+    },
+    Scene {
+        name: "forest",
+        from: [-1100.0, 120.0, -560.0],
+        to: [-1100.0, 120.0, -368.0],
+        pitch: 25.0,
+        turn: 0.0,
+    },
+    Scene {
+        name: "ocean",
+        from: [-300.0, 85.0, -420.0],
+        to: [-300.0, 85.0, -228.0],
+        pitch: 10.0,
+        turn: 0.0,
+    },
+    Scene {
+        name: "mountain",
+        from: [560.0, 260.0, 860.0],
+        to: [752.0, 260.0, 860.0],
+        pitch: 30.0,
+        turn: 0.0,
+    },
+    // The same village path with the camera sweeping six times around while it
+    // flies: a fast turn, the case a held direction never reaches.
+    Scene {
+        name: "turn",
+        from: [-960.0, 125.0, 80.0],
+        to: [-960.0, 125.0, 272.0],
+        pitch: 25.0,
+        turn: 2_160.0,
+    },
 ];
 const FLIGHT_SECONDS: f64 = 12.0;
 const SETTLE: Duration = Duration::from_secs(2);
@@ -58,7 +81,7 @@ const LOAD_LIMIT: Duration = Duration::from_secs(600);
 pub fn scenes(scenario: &str) -> Option<Vec<Scene>> {
     match scenario {
         "standard" => Some(SCENES.to_vec()),
-        name => SCENES.iter().find(|s| s.0 == name).map(|s| vec![*s]),
+        name => SCENES.iter().find(|s| s.name == name).map(|s| vec![*s]),
     }
 }
 
@@ -401,7 +424,9 @@ fn run(control: &Control, setup: Setup) -> Result<PathBuf, String> {
     // The first distance was applied as the world opened.
     let mut applied = distances.first().copied();
     let mut steady = Vec::new();
-    for (distance, (name, start, end, pitch)) in planned {
+    for (distance, scene) in planned {
+        let (name, start, end, pitch, turn) =
+            (scene.name, scene.from, scene.to, scene.pitch, scene.turn);
         if applied != Some(distance) {
             // Another distance: re-stream the world at it before its first scene.
             if let Some(d) = distance {
@@ -455,7 +480,7 @@ fn run(control: &Control, setup: Setup) -> Result<PathBuf, String> {
         let [ex, ey, ez] = end;
         let begin = Instant::now();
         let flight = control.call(&format!(
-            "fly {x} {y} {z} {ex} {ey} {ez} {seconds} {pitch} raw"
+            "fly {x} {y} {z} {ex} {ey} {ez} {seconds} {pitch} raw turn={turn}"
         ))?;
         steady.push((begin, Instant::now()));
         let series = |key: &str| -> Vec<f32> {
@@ -485,11 +510,10 @@ fn run(control: &Control, setup: Setup) -> Result<PathBuf, String> {
             gpu_ms,
         });
         report.frames.push(frames);
-        // What the scene cost to submit: the report's figures are the frame
-        // times of the flight, its draw calls the last frame's.
-        let renderer = &control.status()["renderer"];
-        let calls = renderer["section_draw_calls"].as_u64().unwrap_or(0);
-        let sections = renderer["drawn_sections"].as_u64().unwrap_or(0);
+        // What the scene cost to submit: the flight's own median draws, not
+        // whatever the camera happened to end on.
+        let calls = flight["section_draw_calls"].as_u64().unwrap_or(0);
+        let sections = flight["drawn_sections"].as_u64().unwrap_or(0);
         report.metric(&format!("draws.{name}.calls"), &[calls as f64]);
         report.metric(&format!("draws.{name}.sections"), &[sections as f64]);
         draws.push((name.to_owned(), calls, sections));
@@ -713,13 +737,6 @@ impl RssSampler {
 mod tests {
     use super::*;
 
-    #[test]
-    fn scenarios() {
-        assert_eq!(scenes("standard").unwrap().len(), 4);
-        assert_eq!(scenes("ocean").unwrap()[0].0, "ocean");
-        assert!(scenes("nether").is_none());
-    }
-
     /// `HORIZON_BENCH` asks for the run only with a truthy value.
     #[test]
     fn the_benchmark_is_asked_for_by_a_truthy_variable() {
@@ -741,6 +758,22 @@ mod tests {
         assert_eq!(parse_seconds(Some("301")), None);
         assert_eq!(parse_seconds(Some("a minute")), None);
         assert_eq!(parse_seconds(None), None);
+    }
+
+    /// Every scene names itself once, and the protocol's set is the five the
+    /// benchmark flies.
+    #[test]
+    fn the_scene_set_is_five_flights() {
+        let all = scenes("standard").unwrap();
+        assert_eq!(all.len(), 5);
+        assert_eq!(
+            all.iter().map(|s| s.name).collect::<Vec<_>>(),
+            ["village", "forest", "ocean", "mountain", "turn"]
+        );
+        assert!(all.iter().all(|s| s.from != s.to));
+        assert!(all.iter().any(|s| s.turn > 0.0), "a fast turn is flown");
+        assert_eq!(scenes("turn").unwrap().len(), 1);
+        assert!(scenes("nether").is_none());
     }
 
     /// The distance list: commas, spaces and values the option refuses are
